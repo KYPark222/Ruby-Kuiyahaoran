@@ -29,7 +29,15 @@
       modes: {
         left: { position: { x: 145, y: 1280 }, angleDegrees: -101.31, speed: 30 },
         right: { position: { x: 145, y: 1280 }, angleDegrees: -101.31, speed: 36 }
-      }
+      },
+      // 先行玉が共有レール上に残っていると、発射直後の玉が衝突で押し戻され、
+      // 発射口方向へ逆流することがある。発射方向の速度成分だけを最低速度まで
+      // 補正し、位置の移動や衝突判定は通常どおり行う。
+      // 400ms（24フレーム）は先行玉が低い位置から共有区間を抜けるまでの目安。
+      // 22 は左打ち初速30の約73%で、重力だけでは発射方向成分が負になる区間を補う。
+      // laneExitY より上（上部ステージ側）では補正を止め、通常の軌道と
+      // 左右の落ち分けに影響を与えない。
+      stabilization: { durationMs: 400, minSpeed: 22, laneExitY: 800 }
     },
     entry: {
       selector: "[data-physics-role='entry-sensor']",

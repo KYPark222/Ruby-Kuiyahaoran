@@ -78,6 +78,21 @@ test("centralizes board units and provides left and right launch modes without s
   assert.ok(config.values.autoLaunch.angleJitterDegrees >= 0 && config.values.autoLaunch.angleJitterDegrees <= 0.5);
 });
 
+test("keeps post-launch stabilization values with the launcher configuration", () => {
+  const stabilization = config.values.launcher.stabilization;
+  const left = config.launchMode("left");
+  assert.ok(stabilization);
+  assert.ok(stabilization.durationMs > 0 && stabilization.durationMs <= 1000);
+  assert.ok(stabilization.minSpeed > 0);
+  assert.ok(stabilization.minSpeed < left.speed, "stabilization must not exceed the configured launch speed");
+  assert.ok(stabilization.laneExitY < left.position.y, "stabilization should stop before the upper lane");
+  assert.ok(stabilization.laneExitY > config.values.viewBox.height / 2);
+  // 安定化は共有発射レーンを抜けるまでに限定し、上部ステージの軌道を変えない。
+  assert.equal(stabilization.durationMs, 400);
+  assert.equal(stabilization.minSpeed, 22);
+  assert.equal(stabilization.laneExitY, 800);
+});
+
 test("launches 100 balls per minute and keeps firing for at least 0.6 seconds after stop", () => {
   // 1分間100発 = 600ms間隔
   assert.equal(config.values.autoLaunch.intervalMs, 600);

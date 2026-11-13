@@ -135,6 +135,20 @@ function createSvg() {
   };
 }
 
+function createEmptySvg() {
+  return { querySelector: () => null, querySelectorAll: () => [] };
+}
+
+function launchUnit(mode) {
+  const velocity = config.velocityForMode(mode);
+  const speed = Math.hypot(velocity.x, velocity.y);
+  return { velocity, speed, direction: { x: velocity.x / speed, y: velocity.y / speed } };
+}
+
+function alongLaunch(ball, direction) {
+  return ball.velocity.x * direction.x + ball.velocity.y * direction.y;
+}
+
 function runUntilSettled(simulation, limit = 3000) {
   for (let index = 0; index < limit && simulation.ballCount > 0; index += 1) simulation.step();
   return simulation.ballCount;
@@ -344,5 +358,113 @@ test("the LCD collider keeps balls out of the center display", () => {
 
   assert.ok(contacts > 0, "the falling ball should collide with the LCD collider");
   assert.equal(enteredDisplay, false, "the ball must stay outside the LCD area");
+  simulation.destroy();
+});
+
+test("every launch sets the configured constant velocity and direction", () => {
+  const simulation = createSimulation({ Matter, svg: createSvg(), canvas: createCanvas() });
+  const { velocity, speed, direction } = launchUnit("left");
+
+  for (let index = 0; index < 5; index += 1) {
+    const ball = simulation.launchBall({ kind: "game", mode: "left", trackTrial: false });
+    assert.ok(ball);
+    assert.ok(Math.abs(ball.velocity.x - velocity.x) < 1e-9, `launch ${index} vx should be constant`);
+    assert.ok(Math.abs(ball.velocity.y - velocity.y) < 1e-9, `launch ${index} vy should be constant`);
+    assert.ok(Math.abs(Math.hypot(ball.velocity.x, ball.velocity.y) - speed) < 1e-9, `launch ${index} speed should be constant`);
+
+    const stabilization = simulation.getLaunchStabilization(ball);
+    assert.ok(stabilization, "a launcher launch should start its stabilization window");
+    assert.ok(Math.abs(stabilization.direction.x - direction.x) < 1e-9);
+    assert.ok(Math.abs(stabilization.direction.y - direction.y) < 1e-9);
+    assert.equal(stabilization.durationMs, config.values.launcher.stabilization.durationMs);
+
+    for (let step = 0; step < 4; step += 1) simulation.step();
+  }
+
+  simulation.destroy();
+});
+
+test("a prior ball in the launch lane cannot reverse a new ball", () => {
+  const { velocity, direction } = launchUnit("left");
+  const blockers = [[80, 800], [80, 900], [80, 1000], [100, 1100], [120, 1200], [135, 1240], [145, 1265]];
+
+  for (const [x, y] of blockers) {
+    const simulation = createSimulation({ Matter, svg: createSvg(), canvas: createCanvas() });
+    simulation.addBall({ x, y, velocity: { x: 0, y: 0 } });
+    const ball = simulation.launchBall({ kind: "game", mode: "left", trackTrial: false });
+    assert.ok(Math.abs(ball.velocity.x - velocity.x) < 1e-9, "a prior ball must not change the new ball's initial velocity");
+    assert.ok(Math.abs(ball.velocity.y - velocity.y) < 1e-9, "a prior ball must not change the new ball's initial velocity");
+    let minimumAlongLaunch = Infinity;
+    let minimumY = Infinity;
+
+    for (let index = 0; index < 40; index += 1) {
+      simulation.step();
+      if (!simulation.engine.world.bodies.some(({ id }) => id === ball.id)) break;
+      minimumAlongLaunch = Math.min(minimumAlongLaunch, alongLaunch(ball, direction));
+      minimumY = Math.min(minimumY, ball.position.y);
+    }
+
+    assert.ok(minimumAlongLaunch > 0, `blocker (${x},${y}) must not reverse the new ball (min=${minimumAlongLaunch.toFixed(2)})`);
+    assert.ok(minimumY < 600, `blocker (${x},${y}) should not stop the ball from reaching the upper lane (minY=${minimumY.toFixed(0)})`);
+    simulation.destroy();
+  }
+});
+
+test("probe launches with an explicit position keep plain physics", () => {
+  const simulation = createSimulation({ Matter, svg: createSvg(), canvas: createCanvas() });
+  const probe = simulation.launchBall({ kind: "trial", x: 508, y: 1080, velocity: { x: 0, y: 4 }, trackTrial: false });
+  assert.ok(probe);
+  assert.equal(simulation.getLaunchStabilization(probe), null);
+  simulation.destroy();
+});
+
+test("launch stabilization ends after its duration and normal physics resumes", () => {
+  const simulation = createSimulation({ Matter, svg: createEmptySvg(), canvas: createCanvas() });
+  // A horizontal launch stays below the lane exit height, so this exercises the
+  // configured duration rather than the lane-exit shortcut.
+  const ball = simulation.launchBall({ kind: "game", mode: "left", trackTrial: false, velocity: { x: 10, y: 0 } });
+  const initial = simulation.getLaunchStabilization(ball);
+  assert.ok(initial);
+  assert.equal(initial.remainingMs, config.values.launcher.stabilization.durationMs);
+
+  simulation.step();
+  assert.ok(simulation.getLaunchStabilization(ball).remainingMs < initial.remainingMs, "the stabilization timer should count down");
+
+  for (let index = 0; index < 30 && simulation.getLaunchStabilization(ball); index += 1) simulation.step();
+  assert.equal(simulation.getLaunchStabilization(ball), null, "the stabilization window should expire");
+
+  Matter.Body.setVelocity(ball, { x: -10, y: 0 });
+  simulation.step();
+  assert.ok(ball.velocity.x < 0, "after expiry the ball must keep the velocity produced by normal physics");
+  simulation.destroy();
+});
+
+test("continuous launches keep every ball moving toward the upper lane", () => {
+  const simulation = createSimulation({ Matter, svg: createSvg(), canvas: createCanvas() });
+  const { speed, direction } = launchUnit("left");
+  const launched = [];
+  const interval = Math.round(config.values.autoLaunch.intervalMs / config.values.timing.stepMs);
+  const assistSteps = Math.ceil(config.values.launcher.stabilization.durationMs / config.values.timing.stepMs);
+
+  for (let tick = 0; tick < interval * 15; tick += 1) {
+    if (tick % interval === 0) {
+      const ball = simulation.launchBall({ kind: "game", mode: "left", trackTrial: false });
+      if (ball) {
+        assert.ok(Math.abs(Math.hypot(ball.velocity.x, ball.velocity.y) - speed) < 1e-9, "continuous launches should keep the same initial speed");
+        launched.push({ ball, tick, reversed: false, minimumY: Infinity });
+      }
+    }
+
+    simulation.step();
+    for (const record of launched) {
+      if (!simulation.engine.world.bodies.some(({ id }) => id === record.ball.id)) continue;
+      record.minimumY = Math.min(record.minimumY, record.ball.position.y);
+      if (tick - record.tick < assistSteps && alongLaunch(record.ball, direction) < 0) record.reversed = true;
+    }
+  }
+
+  assert.equal(launched.length, 15);
+  assert.deepEqual(launched.filter(({ reversed }) => reversed).map(({ tick }) => tick), [], "no ball should reverse during the stabilization window");
+  assert.deepEqual(launched.filter(({ minimumY }) => minimumY >= 700).map(({ tick, minimumY }) => ({ tick, minimumY })), [], "every ball should climb out of the lower lane");
   simulation.destroy();
 });

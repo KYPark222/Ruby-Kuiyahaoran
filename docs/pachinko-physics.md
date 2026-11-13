@@ -20,6 +20,8 @@
 
 `PachinkoPhysicsConfig.values`を初期設定として使います。盤面ごとの上書きは `PachinkoPhysics.createSimulation({ ..., options })` に渡せます。発射時は `simulation.launchBall({ kind: "game", mode: "left" | "right" })` を使います。発射方向と速度は生成時に一度設定し、その後の位置はMatter.jsが更新します。任意の位置・速度で検証したい場合は `launchBall({ kind, x, y, velocity })` も使えます。
 
+発射直後に先行玉と衝突して発射口へ逆流するのを防ぐため、設定座標から撃った玉には `launcher.stabilization` を適用します。`durationMs`（400ms）または `laneExitY`（800）に達するまで、発射方向の速度成分だけを `minSpeed`（22）以上に補正します。位置の移動・重力・衝突・釘・レールの判定は通常どおりで、補正するのは発射方向成分のみです。上部ステージ側（`laneExitY` より上）では補正を止めるため、通常の軌道や左右の落ち分けは変わりません。`launchBall` に明示的な `x` / `y` を渡した検証用発射は対象外です。
+
 ## 入賞率の試行統計
 
 具体的な目標入賞率は未指定なので初期値は `null` です。画面の「物理検証・入賞率」欄から入力・変更できます。稼働中のsimulationでは `simulation.stats.setTargetRate(目標パーセント)` を呼び、`simulation.stats.snapshot()`から目標値、完了試行数、入賞数、排出数、保留数、実測率、目標差、打ち出し別結果、各試行のパラメータと時刻を取得できます。設定を解除するときは `setTargetRate(null)` を使います。集計はページ内メモリのみで、永続化しません。

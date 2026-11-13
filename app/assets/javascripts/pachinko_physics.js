@@ -28,6 +28,7 @@
     });
     const registry = root.PachinkoTrialStats.createRegistry({ targetRatePercent: CONFIG.targetHitRatePercent });
     const ballBodies = new Map();
+    const launchStabilizations = new Map();
     const entryElement = svg.querySelector(CONFIG.entry.selector);
     const aperture = ENTRY.readEllipse(entryElement);
     const context = canvas.getContext("2d");
@@ -244,7 +245,63 @@
       context.restore();
     }
 
+    function setLaunchVelocity(body, velocity) {
+      // Clear any accumulated force, torque and spin so the explicit launch vector
+      // is the only source of the ball's initial motion.
+      body.force.x = 0;
+      body.force.y = 0;
+      body.torque = 0;
+      Body.setAngularVelocity(body, 0);
+      Body.setVelocity(body, velocity);
+    }
+
+    function launchDirectionFor(velocity) {
+      const speed = Math.hypot(velocity.x, velocity.y);
+      if (!Number.isFinite(speed) || speed === 0) return null;
+      return { x: velocity.x / speed, y: velocity.y / speed };
+    }
+
+    function applyLaunchStabilization(ball, elapsedMs) {
+      const stabilization = launchStabilizations.get(ball.body.id);
+      if (!stabilization) return;
+      const { body } = ball;
+      // Once the ball has climbed out of the shared launch lane, stop assisting so
+      // the upper board keeps its normal trajectory.
+      if (stabilization.laneExitY != null && body.position.y <= stabilization.laneExitY) {
+        launchStabilizations.delete(body.id);
+        return;
+      }
+      const along = body.velocity.x * stabilization.direction.x + body.velocity.y * stabilization.direction.y;
+      if (along < stabilization.minSpeed) {
+        const correction = stabilization.minSpeed - along;
+        // Only the component along the launch direction is corrected. Position,
+        // collisions, pins, rails and the perpendicular component keep running
+        // through the normal physics step.
+        Body.setVelocity(body, {
+          x: body.velocity.x + stabilization.direction.x * correction,
+          y: body.velocity.y + stabilization.direction.y * correction
+        });
+      }
+      stabilization.remainingMs -= elapsedMs;
+      if (stabilization.remainingMs <= 0) launchStabilizations.delete(body.id);
+    }
+
+    function getLaunchStabilization(body) {
+      const id = body && typeof body === "object" ? body.id : body;
+      const stabilization = launchStabilizations.get(id);
+      if (!stabilization) return null;
+      return {
+        direction: { ...stabilization.direction },
+        remainingMs: stabilization.remainingMs,
+        durationMs: stabilization.durationMs,
+        minSpeed: stabilization.minSpeed,
+        laneExitY: stabilization.laneExitY,
+        initialSpeed: stabilization.initialSpeed
+      };
+    }
+
     function removeBall(body, outcome = "cancelled") {
+      launchStabilizations.delete(body.id);
       const ball = ballBodies.get(body.id);
       if (!ball) return false;
       ball.state = outcome === "hit" ? "entered" : (outcome === "escaped" ? "discharged" : "cancelled");
@@ -288,7 +345,7 @@
         frictionAir: options.ballAirFriction ?? CONFIG.ball.frictionAir,
         density: CONFIG.ball.density
       });
-      if (velocity) Body.setVelocity(body, velocity);
+      if (velocity) setLaunchVelocity(body, velocity);
       ballBodies.set(body.id, { body, radius, kind, mode, state: "falling", stallSteps: 0 });
       Composite.add(engine.world, body);
       return body;
@@ -299,6 +356,22 @@
       const position = positionOverride || options.launchPosition || profile.position;
       const velocity = velocityOverride || options.launchVelocity || root.PachinkoPhysicsConfig.velocityForMode(mode);
       const ball = addBall({ x: position.x, y: position.y, radius: CONFIG.ball.radius, velocity, kind, mode, ...overrides });
+      // Synthetic probe launches with an explicit position are not fired from the
+      // launcher, so they keep plain physics and skip the post-launch assist.
+      const usesConfiguredLauncher = !positionOverride && overrides.x == null && overrides.y == null;
+      const speed = Math.hypot(velocity.x, velocity.y);
+      const direction = launchDirectionFor(velocity);
+      const stabilization = CONFIG.launcher.stabilization;
+      if (ball && usesConfiguredLauncher && direction && stabilization && stabilization.durationMs > 0) {
+        launchStabilizations.set(ball.id, {
+          direction,
+          remainingMs: stabilization.durationMs,
+          durationMs: stabilization.durationMs,
+          minSpeed: Math.min(stabilization.minSpeed, speed),
+          laneExitY: stabilization.laneExitY ?? null,
+          initialSpeed: speed
+        });
+      }
       if (ball && trackTrial) registry.recordLaunch({
         ballId: ball.id,
         mode,
@@ -330,6 +403,7 @@
           if (speed > MAX_SPEED) {
             Body.setVelocity(body, { x: body.velocity.x * MAX_SPEED / speed, y: body.velocity.y * MAX_SPEED / speed });
           }
+          applyLaunchStabilization(ball, STEP_MS / SUB_STEPS);
           if (aperture && ENTRY.passedThrough(previous.get(body.id), body.position, aperture, ballBodies.get(body.id).radius, CONFIG.entry.ballClearance)) {
             resolveEntry(body);
             return;
@@ -417,6 +491,7 @@
       addBall,
       launchBall,
       removeBall,
+      getLaunchStabilization,
       render: draw,
       step,
       start,
