@@ -6,22 +6,27 @@ import {
 import {
   SessionStats,
   type JackpotRecord,
+  type RushSessionRecord,
   type SessionJackpotInput,
   type SessionStatsMetrics,
   type SessionStatsSnapshot,
 } from "../core/stats/sessionStats";
-import type { GamePhase } from "../core/types";
+import type { GamePhase, RushSessionResult } from "../core/types";
 
-const STORAGE_KEY = "pachinko:session-stats:v1";
-const VERSION = "0.1.0-phase1";
+const STORAGE_KEY = "pachinko:session-stats:v2";
+const LEGACY_STORAGE_KEY = "pachinko:session-stats:v1";
+const VERSION = "0.2.0-rush";
 
 export interface PachinkoSessionStatsApi {
   readonly version: string;
   snapshot(): SessionStatsSnapshot;
   metrics(): SessionStatsMetrics;
+  bindSession(sessionKey: string): SessionStatsSnapshot;
   recordLaunch(count?: number): SessionStatsSnapshot;
+  recordReturn(count?: number): SessionStatsSnapshot;
   recordSpin(phase?: GamePhase): SessionStatsSnapshot;
-  recordJackpot(input: SessionJackpotInput): JackpotRecord;
+  recordJackpot(input: SessionJackpotInput): JackpotRecord | null;
+  recordRushEnd(session: RushSessionResult): RushSessionRecord | null;
   addInvestment(yen?: number): SessionStatsSnapshot;
   reset(): SessionStatsSnapshot;
   clear(): void;
@@ -42,15 +47,26 @@ function isBrowser(): boolean {
   return typeof window !== "undefined";
 }
 
+function removeLegacySnapshot(): void {
+  if (!isBrowser()) return;
+  try {
+    window.sessionStorage.removeItem(LEGACY_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+}
+
 function readSnapshot(): SessionStatsSnapshot | null {
   if (!isBrowser()) return null;
   try {
+    // v1 ledgers have no RUSH counters and cannot be reconciled with v2 cores.
+    removeLegacySnapshot();
     const raw = window.sessionStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object") return null;
     const snapshot = parsed as Partial<SessionStatsSnapshot>;
-    if (snapshot.version !== 1) return null;
+    if (snapshot.version !== 2) return null;
     return snapshot as SessionStatsSnapshot;
   } catch {
     return null;
@@ -61,6 +77,7 @@ function persist(snapshot: SessionStatsSnapshot): void {
   if (!isBrowser()) return;
   try {
     window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
+    removeLegacySnapshot();
   } catch {
     // Storage may be full or disabled; the in-memory ledger remains usable.
   }
@@ -100,16 +117,29 @@ export const PachinkoSessionStats: PachinkoSessionStatsApi = {
   metrics(): SessionStatsMetrics {
     return ensure().metrics();
   },
+  bindSession(sessionKey: string): SessionStatsSnapshot {
+    ensure().bindSession(sessionKey);
+    return commit();
+  },
   recordLaunch(count = 1): SessionStatsSnapshot {
     ensure().recordLaunch(count);
+    return commit();
+  },
+  recordReturn(count = 1): SessionStatsSnapshot {
+    ensure().recordReturn(count);
     return commit();
   },
   recordSpin(phase: GamePhase = "normal"): SessionStatsSnapshot {
     ensure().recordSpin(phase);
     return commit();
   },
-  recordJackpot(input: SessionJackpotInput): JackpotRecord {
+  recordJackpot(input: SessionJackpotInput): JackpotRecord | null {
     const record = ensure().recordJackpot(input);
+    commit();
+    return record;
+  },
+  recordRushEnd(session: RushSessionResult): RushSessionRecord | null {
+    const record = ensure().recordRushEnd(session);
     commit();
     return record;
   },
@@ -125,6 +155,7 @@ export const PachinkoSessionStats: PachinkoSessionStatsApi = {
     if (isBrowser()) {
       try {
         window.sessionStorage.removeItem(STORAGE_KEY);
+        window.sessionStorage.removeItem(LEGACY_STORAGE_KEY);
       } catch {
         // ignore
       }

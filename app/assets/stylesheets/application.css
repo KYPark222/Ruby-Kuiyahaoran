@@ -13,6 +13,7 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 
 body {
   min-width: 760px;
@@ -158,7 +159,12 @@ h1 span { margin-left: 8px; color: #a6b2b8; font-size: 13px; font-weight: 400; }
 .hold-summary { display: flex; align-items: center; gap: 8px; padding-top: 10px; color: #aab6bb; font-size: 10px; }
 .hold-lights { display: flex; gap: 4px; }
 .hold-summary small { margin-left: auto; color: #84939a; font-size: 9px; }
-.control-panel { margin-top: auto; }
+.control-panel { margin-top: 0; }
+.debug-panel { border-style: dashed; border-color: #6b5a2a; background: linear-gradient(145deg, #221d10, #0f0d08); }
+.debug-tag { color: #f2c657; border-color: #6b5a2a; }
+.debug-button { width: 100%; min-height: 40px; border: 1px solid #8a6f2f; border-radius: 4px; color: #ffe6a6; background: linear-gradient(#3a2f16, #1b160a); font-size: 11px; font-weight: 700; }
+.debug-button:hover { border-color: #f2c657; background: linear-gradient(#4a3b1c, #241c0c); }
+.debug-note { margin: 8px 2px 0; color: #a8935f; font-size: 9px; line-height: 1.5; }
 .control-group { min-width: 0; margin: 10px 0 0; padding: 9px; border: 1px solid #2c3940; border-radius: 5px; }
 .control-group legend { padding: 0 4px; color: #aab7bc; font-size: 10px; }
 .strength-buttons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
@@ -205,9 +211,15 @@ h1 span { margin-left: 8px; color: #a6b2b8; font-size: 13px; font-weight: 400; }
 @media (max-width: 900px) {
   body { min-width: 0; }
   .simulator-shell { padding: 14px 12px; }
-  .game-layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "board board" "data operations"; align-items: start; }
-  .board-console { width: min(100%, 620px); justify-self: center; }
-  .data-sidebar, .operation-sidebar { width: 100%; }
+  .game-layout {
+    grid-template-columns: minmax(0, 1fr) minmax(180px, 225px);
+    grid-template-areas: "board operations" "data data";
+    align-items: start;
+  }
+  .board-console { width: 100%; justify-self: stretch; }
+  .operation-sidebar { width: 100%; }
+  .data-sidebar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+  .machine-state span { display: none; }
   .control-panel, .chart-panel, .history-panel { margin-top: 0; }
   .lcd-interface { padding: 8px; }
   .neighbor-symbol { font-size: 10px; }

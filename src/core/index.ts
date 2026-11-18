@@ -8,6 +8,8 @@ export {
   MachineSpecError,
   type MachineSpec,
   type JackpotOdds,
+  type Rate,
+  type RushPayoutEntry,
 } from "./specs/schema";
 export {
   createLotteryEngine,
@@ -29,6 +31,7 @@ export { GameEngine, type GameEngineOptions, type GameEngineSnapshot } from "./g
 export {
   SessionStats,
   jackpotKindForPhase,
+  jackpotKindForOrigin,
   DEFAULT_INITIAL_INVESTMENT_YEN,
   DEFAULT_INVESTMENT_UNIT_YEN,
   DEFAULT_YEN_PER_BALL,
@@ -38,6 +41,7 @@ export {
   type BalancePoint,
   type JackpotKind,
   type JackpotRecord,
+  type RushSessionRecord,
   type SessionJackpotInput,
   type SessionStatsMetrics,
   type SessionStatsOptions,

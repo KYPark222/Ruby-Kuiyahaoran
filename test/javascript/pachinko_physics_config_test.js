@@ -76,6 +76,12 @@ test("centralizes board units and provides left and right launch modes without s
   assert.ok(config.values.autoLaunch.intervalMs > 0);
   assert.ok(config.values.autoLaunch.maxConcurrent >= 20);
   assert.ok(config.values.autoLaunch.angleJitterDegrees >= 0 && config.values.autoLaunch.angleJitterDegrees <= 0.5);
+  assert.ok(config.values.entry.rushGuide.speed > 0);
+  const guidePath = config.values.entry.rushGuide.path;
+  assert.ok(guidePath.length >= 2);
+  const guideStart = config.values.launcher.modes.right.position;
+  assert.deepEqual(guidePath[0], [guideStart.x, guideStart.y], "the guide must start at the launcher");
+  assert.ok(guidePath.every(([x, y]) => Number.isFinite(x) && Number.isFinite(y)));
 });
 
 test("keeps post-launch stabilization values with the launcher configuration", () => {

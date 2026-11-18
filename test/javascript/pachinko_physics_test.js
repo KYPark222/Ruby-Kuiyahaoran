@@ -15,7 +15,15 @@ function createCanvas() {
     beginPath() {},
     arc() {},
     fill() {},
-    stroke() {}
+    stroke() {},
+    ellipse() {},
+    save() {},
+    restore() {},
+    setLineDash() {},
+    moveTo() {},
+    lineTo() {},
+    closePath() {},
+    fillText() {}
   };
   return { dataset: {}, getContext: () => context };
 }
@@ -122,6 +130,7 @@ function createSvg() {
 
   return {
     querySelector(selector) {
+      if (selector.includes("award-entry-sensor")) return null;
       if (selector.includes("entry-sensor")) {
         return { getAttribute(name) { return ({ cx: "508", cy: "1194", rx: "23", ry: "13" })[name]; } };
       }
@@ -255,6 +264,88 @@ test("a ball dropped toward the heso follows the funnel and is accepted without 
   assert.equal(entries[0].ballId, String(ball.id));
   assert.equal(entries[0].fallback, undefined);
   assert.equal(simulation.stats.snapshot().overall.hits, 1);
+  simulation.destroy();
+});
+
+test("a side entry is resolved through the right award sensor", () => {
+  const entries = [];
+  const awardSvg = {
+    querySelector(selector) {
+      if (selector.includes("award-entry-sensor")) {
+        return { getAttribute(name) { return ({ cx: "886", cy: "841", rx: "28", ry: "22" })[name]; } };
+      }
+      if (selector.includes("entry-sensor")) {
+        return { getAttribute(name) { return ({ cx: "508", cy: "1194", rx: "23", ry: "13" })[name]; } };
+      }
+      return null;
+    },
+    querySelectorAll() { return []; }
+  };
+  const simulation = createSimulation({
+    Matter,
+    svg: awardSvg,
+    canvas: createCanvas(),
+    options: { onEntry: (entry) => entries.push(entry) }
+  });
+
+  const ball = simulation.launchBall({ kind: "trial", x: 790, y: 841, velocity: { x: 20, y: 0 } });
+  for (let index = 0; index < 20 && simulation.ballCount > 0; index += 1) simulation.step();
+
+  assert.equal(simulation.ballCount, 0, "the ball should be removed after the right award");
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].ballId, String(ball.id));
+  assert.equal(entries[0].source, "right");
+  assert.equal(entries[0].sensor, "award");
+  assert.equal(simulation.stats.snapshot().overall.awarded, 1);
+  assert.equal(simulation.stats.snapshot().overall.hits, 0);
+  simulation.destroy();
+});
+
+test("guides every RUSH launch along the rail into the right bonus display", () => {
+  const entries = [];
+  const awardSvg = {
+    querySelector(selector) {
+      if (selector.includes("award-entry-sensor")) {
+        return { getAttribute(name) { return ({ cx: "886", cy: "841", rx: "28", ry: "22" })[name]; } };
+      }
+      if (selector.includes("entry-sensor")) {
+        return { getAttribute(name) { return ({ cx: "508", cy: "1194", rx: "23", ry: "13" })[name]; } };
+      }
+      return null;
+    },
+    querySelectorAll() { return []; }
+  };
+  const simulation = createSimulation({
+    Matter,
+    svg: awardSvg,
+    canvas: createCanvas(),
+    options: { onEntry: (entry) => entries.push(entry) }
+  });
+  const guidePath = config.values.entry.rushGuide.path;
+  const guideStart = guidePath[0];
+
+  for (let launch = 0; launch < 3; launch += 1) {
+    const ball = simulation.launchBall({ kind: "game", mode: "right", rushGuide: true });
+    assert.ok(ball, "the RUSH ball should be created");
+    // The ball starts at the launcher, not at the award pocket.
+    assert.equal(ball.position.x, guideStart[0]);
+    assert.equal(ball.position.y, guideStart[1]);
+
+    // It stays visible and actually travels the route instead of teleporting.
+    simulation.step();
+    assert.equal(simulation.ballCount, 1, "the guided ball must stay in play while travelling");
+    assert.ok(ball.position.y < guideStart[1], "the guided ball should climb the right route");
+    assert.ok(ball.position.x < 886, "the guided ball must not jump to the award pocket");
+    assert.equal(entries.length, launch, "the ball must not enter on the first step");
+
+    for (let index = 0; index < 120 && simulation.ballCount > 0; index += 1) simulation.step();
+    assert.equal(simulation.ballCount, 0, "every RUSH ball must be accepted by the award");
+  }
+
+  assert.equal(entries.length, 3);
+  assert.ok(entries.every((entry) => entry.source === "right" && entry.sensor === "award"));
+  assert.equal(simulation.stats.snapshot().overall.awarded, 3);
+  assert.equal(simulation.stats.snapshot().overall.escaped, 0);
   simulation.destroy();
 });
 

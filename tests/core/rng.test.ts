@@ -70,6 +70,7 @@ describe("normal lottery configuration", () => {
 
     expect(chance).toHaveBeenCalledWith(1, 399);
     expect(draw).toEqual({
+      kind: "normal",
       outcome: "jackpot",
       numerator: 1,
       denominator: 399,

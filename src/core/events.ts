@@ -1,4 +1,11 @@
-import type { GamePhase, HoldEntry, LotteryDraw } from "./types";
+import type {
+  GamePhase,
+  HoldEntry,
+  JackpotResolution,
+  LotteryDraw,
+  RushSessionResult,
+  RushSpinResult,
+} from "./types";
 
 /**
  * Domain event map. Events are plain data and can be consumed by the LCD,
@@ -9,11 +16,19 @@ export interface GameEventMap {
   "hold:consumed": { readonly hold: HoldEntry; readonly holdCount: number };
   "hold:rejected": {
     readonly ballId: string;
-    readonly reason: "duplicate" | "full";
+    readonly reason: "duplicate" | "full" | "phase";
     readonly holdCount: number;
   };
   "lottery:drawn": { readonly draw: LotteryDraw; readonly ballId: string; readonly holdId: string };
   "game:phase": { readonly from: GamePhase; readonly to: GamePhase };
+  "jackpot:resolved": { readonly resolution: JackpotResolution };
+  "rush:entered": {
+    readonly spins: number;
+    readonly entryCount: number;
+    readonly currentStreak: number;
+  };
+  "rush:spin": { readonly result: RushSpinResult };
+  "rush:ended": { readonly session: RushSessionResult };
 }
 
 export type GameEventName = keyof GameEventMap;

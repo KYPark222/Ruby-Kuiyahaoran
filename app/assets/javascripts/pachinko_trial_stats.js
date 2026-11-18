@@ -35,7 +35,7 @@
     }
 
     function resolve(ballId, outcome) {
-      if (!["hit", "escaped", "cancelled"].includes(outcome)) throw new RangeError(`Unknown outcome: ${outcome}`);
+      if (!["hit", "award", "escaped", "cancelled"].includes(outcome)) throw new RangeError(`Unknown outcome: ${outcome}`);
       const record = attempts.get(ballId);
       if (!record || record.outcome) return false;
       record.outcome = outcome;
@@ -46,15 +46,20 @@
     function aggregate(records) {
       const launched = records.length;
       const hits = records.filter((record) => record.outcome === "hit").length;
+      const awarded = records.filter((record) => record.outcome === "award").length;
       const escaped = records.filter((record) => record.outcome === "escaped").length;
       const cancelled = records.filter((record) => record.outcome === "cancelled").length;
-      const completed = hits + escaped;
-      const measuredRatePercent = completed === 0 ? null : hits / completed * 100;
+      const completed = hits + escaped + awarded;
+      // The heso rate only uses heso outcomes. Right-side award entries are
+      // counted as completed trials but must not dilute the start-pocket rate.
+      const hesoDecisions = hits + escaped;
+      const measuredRatePercent = hesoDecisions === 0 ? null : hits / hesoDecisions * 100;
       return {
         launched,
         completed,
         pending: launched - completed - cancelled,
         hits,
+        awarded,
         escaped,
         cancelled,
         measuredRatePercent,

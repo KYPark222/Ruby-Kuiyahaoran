@@ -14,25 +14,33 @@
     <aside class="data-sidebar" aria-label="遊技情報">
       <section class="data-panel balance-panel">
         <header class="panel-heading"><div><span class="panel-kicker">PLAY DATA</span><h2>遊技情報</h2></div><span class="sample-tag live-tag">LIVE</span></header>
-        <div class="main-balance"><span>現在の持ち玉</span><strong><span id="current-balls">750</span><small>玉</small></strong></div>
+        <div class="main-balance"><span>現在の持ち玉</span><strong><span id="current-balls">0</span><small>玉</small></strong></div>
         <dl class="money-grid">
-          <div><dt>投資額</dt><dd><span id="invested-yen">¥3,000</span></dd></div>
+          <div><dt>投資額</dt><dd><span id="invested-yen">¥0</span></dd></div>
           <div><dt>累計払出</dt><dd><span id="payout-balls">0</span><small>玉</small></dd></div>
           <div><dt>差玉</dt><dd id="difference-balls-cell"><span id="difference-balls">±0</span><small>玉</small></dd></div>
           <div><dt>収支</dt><dd id="balance-yen-cell"><span id="balance-yen">±¥0</span></dd></div>
         </dl>
-        <p class="panel-note">持ち玉 = 投資玉 + 払出 − 打ち出し／収支 = 差玉 × 4円</p>
+        <p class="panel-note">持ち玉 = 投資玉 + 払出 − 打ち出し／収支 = 差玉 × 4円<br>初当たり後は必ずRUSH CHANCE。成功1/10で10500玉+RUSH、失敗90%は500玉で通常へ。<br>RUSH中は右の入賞口に入った玉が持ち玉へ戻ります</p>
       </section>
 
       <section class="data-panel session-panel">
         <header class="panel-heading"><div><span class="panel-kicker">SESSION</span><h2>遊技データ</h2></div></header>
         <dl class="stat-grid">
           <div><dt>通常回転数</dt><dd><span id="normal-spins">0</span><small>回</small></dd></div>
-          <div><dt>ST回転数</dt><dd><span id="st-spins">0</span><small>回</small></dd></div>
+          <div><dt>RUSH回転数</dt><dd><span id="rush-spins">0</span><small>回</small></dd></div>
           <div><dt>初当たり</dt><dd><span id="first-hits">0</span><small>回</small></dd></div>
-          <div><dt>LUSH突入</dt><dd><span id="lush-entries">0</span><small>回</small></dd></div>
+          <div><dt>RUSH CHANCE成功</dt><dd><span id="chance-wins">0</span><small>回</small></dd></div>
+          <div><dt>RUSH CHANCE失敗</dt><dd><span id="chance-losses">0</span><small>回</small></dd></div>
+          <div><dt>RUSH突入</dt><dd><span id="rush-entries">0</span><small>回</small></dd></div>
+          <div><dt>RUSH終了</dt><dd><span id="rush-ends">0</span><small>回</small></dd></div>
+          <div><dt>RUSH中当たり</dt><dd><span id="rush-jackpots">0</span><small>回</small></dd></div>
           <div><dt>連チャン</dt><dd><span id="current-streak">0</span><small>回</small></dd></div>
           <div><dt>最高連チャン</dt><dd><span id="max-streak">0</span><small>回</small></dd></div>
+          <div><dt>最高RUSH連</dt><dd><span id="max-rush-streak">0</span><small>回</small></dd></div>
+          <div><dt>平均連チャン</dt><dd><span id="average-rush-jackpots">—</span><small>回</small></dd></div>
+          <div><dt>RUSH継続率</dt><dd><span id="rush-continuation-rate">—</span></dd></div>
+          <div><dt>LUSH突入</dt><dd><span id="lush-entries">0</span><small>回</small></dd></div>
           <div class="stat-wide"><dt>累計打ち出し数</dt><dd><span id="launched-balls">0</span><small>玉</small></dd></div>
         </dl>
       </section>
@@ -61,7 +69,11 @@
         <ol class="history-list" id="jackpot-history">
           <li class="history-empty">まだ大当たりはありません</li>
         </ol>
-        <p class="panel-note">セッション中に成立した大当たりを新しい順に表示します。</p>
+        <header class="panel-heading history-subheading"><div><span class="panel-kicker">RUSH</span><h3>RUSH終了データ</h3></div><span class="history-count" id="rush-end-count">0</span></header>
+        <ol class="history-list" id="rush-history">
+          <li class="history-empty">まだRUSHはありません</li>
+        </ol>
+        <p class="panel-note">セッション中に成立した大当たりとRUSH終了を新しい順に表示します。</p>
       </section>
     </aside>
 
@@ -72,6 +84,15 @@
         <header class="panel-heading"><div><span class="panel-kicker">MACHINE STATUS</span><h2>遊技状態</h2></div></header>
         <div class="machine-state"><i class="state-light"></i><strong>待機中</strong><span>通常状態</span></div>
         <div class="hold-summary"><span>保留</span><div class="hold-lights" aria-label="保留<%= @hold_count %>個"><% 4.times do |index| %><i class="<%= "hold-on" if index < @hold_count %>"></i><% end %></div><small><%= @hold_count %> / 4</small></div>
+        <div class="hold-summary rush-summary" id="rush-summary" hidden><span>RUSH残り</span><small><span id="rush-spins-remaining">—</span>回</small></div>
+        <div class="hold-summary chance-summary" id="chance-summary" hidden><span>RUSH CHANCE</span><small id="chance-result">—</small></div>
+        <p class="panel-note" id="rush-return-note" hidden>右打ちの玉はレールで右入賞口へ誘導され、入賞玉は持ち玉へ戻ります</p>
+      </section>
+
+      <section class="operation-panel debug-panel" aria-label="テスト用デバッグ操作">
+        <header class="panel-heading"><div><span class="panel-kicker">DEBUG</span><h2>テスト用</h2></div><span class="sample-tag debug-tag">一時機能</span></header>
+        <button type="button" class="debug-button" data-debug-action="start-rush">初当たりから開始</button>
+        <p class="debug-note">初当たりを発生させ、RUSH CHANCE成功（10500玉）で必ずRUSHへ突入します。テスト終了後に削除する機能です。</p>
       </section>
 
       <section class="operation-panel control-panel">

@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "id": "original-machine",
   "name": "ORBIT-01",
   "holdLimit": 4,
@@ -7,6 +7,10 @@
     "normal": {
       "jackpotNumerator": 1,
       "jackpotDenominator": 399
+    },
+    "rush": {
+      "jackpotNumerator": 1,
+      "jackpotDenominator": 99
     }
   },
   "payout": {
@@ -15,9 +19,16 @@
   },
   "states": {
     "st": {
-      "enabled": false,
-      "spins": 0,
-      "continuationRate": 0
+      "enabled": true,
+      "spins": 159,
+      "entryRate": { "numerator": 1, "denominator": 10 },
+      "chancePayouts": { "success": 10500, "miss": 500 },
+      "payouts": [
+        { "balls": 1500, "weight": 25 },
+        { "balls": 6000, "weight": 50 },
+        { "balls": 0, "weight": 5 },
+        { "balls": 10500, "weight": 20 }
+      ]
     },
     "lush": {
       "enabled": false,

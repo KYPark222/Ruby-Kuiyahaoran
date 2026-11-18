@@ -5,22 +5,100 @@
  * dependencies so that the rules can be tested and simulated in isolation.
  */
 
-/** High-level game phase. ST/LUSH transitions are scaffolded for a later phase. */
-export type GamePhase = "normal" | "jackpot" | "st" | "lush";
+/** High-level game phase. */
+export type GamePhase = "normal" | "jackpot" | "rush" | "lush";
 
 /** Result of a single lottery draw. */
 export type LotteryOutcome = "jackpot" | "miss";
 
-/** Where a ball entered the game. Only the heso entrance is used in Phase 1. */
-export type EntrySource = "normal" | "electric" | "attacker" | "general";
+/** Which lottery produced a stored draw. */
+export type LotteryDrawKind = "normal" | "rush";
+
+/** Where a ball entered the game. */
+export type EntrySource = "normal" | "right" | "electric" | "attacker" | "general";
+
+/** Whether a jackpot was triggered from the normal state or during RUSH. */
+export type JackpotOrigin = "normal" | "rush" | "lush";
 
 /** A lottery result that is created exactly once, at entry time. */
 export interface LotteryDraw {
+  readonly kind: LotteryDrawKind;
   readonly outcome: LotteryOutcome;
   readonly numerator: number;
   readonly denominator: number;
   /** Monotonic draw counter, useful for replay/audit logs. */
   readonly drawSequence: number;
+}
+
+/** Independent RUSH entry lottery, made once when a normal jackpot is fixed. */
+export interface RushEntryDraw {
+  readonly entered: boolean;
+  readonly numerator: number;
+  readonly denominator: number;
+  readonly drawSequence: number;
+}
+
+/** Independent RUSH payout lottery. */
+export interface RushPayoutDraw {
+  readonly payoutBalls: number;
+  readonly weightIndex: number;
+  readonly drawSequence: number;
+}
+
+/** A jackpot result that has been drawn but not yet revealed by the UI. */
+export interface PendingJackpot {
+  readonly origin: JackpotOrigin;
+  readonly payoutBalls: number;
+  readonly payoutIndex: number | null;
+  /**
+   * RUSH CHANCE result for a normal jackpot: true = +success payout and RUSH,
+   * false = +miss payout and back to normal. null for RUSH jackpots.
+   */
+  readonly rushEntered: boolean | null;
+  readonly sequence: number;
+  readonly at: number;
+  readonly stSpinsBefore: number;
+}
+
+/** The committed result returned when the jackpot presentation finishes. */
+export interface JackpotResolution extends PendingJackpot {
+  readonly stSpinsRemaining: number;
+  readonly currentStreak: number;
+}
+
+/** Result of one completed RUSH session. */
+export interface RushSessionResult {
+  readonly sequence: number;
+  readonly startedAt: number;
+  readonly endedAt: number;
+  readonly jackpotCount: number;
+  readonly payoutBalls: number;
+  readonly finalStreak: number;
+}
+
+/** Result of a single right-side RUSH spin. */
+export interface RushSpinResult {
+  readonly ballId: string;
+  readonly outcome: LotteryOutcome;
+  readonly payoutBalls: number;
+  readonly payoutIndex: number | null;
+  readonly spinsRemaining: number;
+  readonly rushJackpotCount: number;
+  readonly currentStreak: number;
+  readonly rushEnded: boolean;
+  readonly jackpotSequence: number | null;
+  readonly at: number;
+}
+
+/** Serializable RUSH state. */
+export interface RushState {
+  readonly spinsRemaining: number;
+  readonly jackpotCount: number;
+  readonly entryCount: number;
+  readonly endCount: number;
+  readonly currentStreak: number;
+  readonly maxStreak: number;
+  readonly sessionPayoutBalls: number;
 }
 
 /** A retained ball (hold) and the lottery result that belongs to it. */
@@ -39,7 +117,7 @@ export interface EntryEvent {
   readonly enteredAt?: number;
 }
 
-/** Jackpot metadata. Round/ST/LUSH behaviour will be filled in later. */
+/** Jackpot metadata for the current machine specification. */
 export interface JackpotInfo {
   readonly roundCount: number;
   readonly payoutBalls: number;
@@ -76,6 +154,8 @@ export interface HoldConsumeResult {
   readonly consumed: boolean;
   readonly hold?: HoldEntry;
   readonly holdCount: number;
+  /** Present when a hold exists but the current phase does not allow consuming it. */
+  readonly reason?: "phase";
 }
 
 /** Result returned by GameEngine.handleEntry. */
@@ -84,6 +164,7 @@ export type EntryOutcome =
       readonly accepted: true;
       readonly duplicate: false;
       readonly full: false;
+      readonly phase: false;
       readonly entry: HoldEntry;
       readonly draw: LotteryDraw;
       readonly holdCount: number;
@@ -92,11 +173,20 @@ export type EntryOutcome =
       readonly accepted: false;
       readonly duplicate: true;
       readonly full: false;
+      readonly phase: false;
       readonly holdCount: number;
     }
   | {
       readonly accepted: false;
       readonly duplicate: false;
       readonly full: true;
+      readonly phase: false;
+      readonly holdCount: number;
+    }
+  | {
+      readonly accepted: false;
+      readonly duplicate: false;
+      readonly full: false;
+      readonly phase: true;
       readonly holdCount: number;
     };

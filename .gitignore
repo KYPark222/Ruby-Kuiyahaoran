@@ -11,4 +11,5 @@
 /public/assets
 /public/packs
 /node_modules
+/app/assets/builds
 .DS_Store

@@ -7,11 +7,17 @@ import type {
   GamePhase,
   HoldConsumeResult,
   JackpotInfo,
+  JackpotResolution,
+  PendingJackpot,
+  RushSessionResult,
+  RushSpinResult,
+  RushState,
 } from "../core/types";
 import { installSessionStats } from "./sessionStatsStore";
 
-const STORAGE_KEY = "pachinko:game-core:v1";
-const VERSION = "0.1.0-phase1";
+const STORAGE_KEY = "pachinko:game-core:v2";
+const LEGACY_STORAGE_KEY = "pachinko:game-core:v1";
+const VERSION = "0.2.0-rush";
 
 export interface PachinkoGameCoreApi {
   readonly version: string;
@@ -19,11 +25,21 @@ export interface PachinkoGameCoreApi {
   readonly error: string | null;
   isEnabled(): boolean;
   holdCount(): number;
+  /** Holds that can be consumed in the current phase (0 outside normal). */
+  activeHoldCount(): number;
   phase(): GamePhase;
   seed(): string;
   jackpotInfo(): JackpotInfo;
+  rushState(): RushState | null;
+  pendingJackpot(): PendingJackpot | null;
+  lastResolution(): JackpotResolution | null;
+  lastRushSession(): RushSessionResult | null;
   handleEntry(event: EntryEvent): EntryOutcome;
+  handleRushEntry(event: EntryEvent): RushSpinResult | null;
+  /** Debug-only: force a first jackpot that enters RUSH. */
+  debugStartRush(): JackpotResolution | null;
   consumeHold(): HoldConsumeResult;
+  finishJackpot(): JackpotResolution | null;
   snapshot(): GameEngineSnapshot;
   reset(seed?: string): void;
   clear(): void;
@@ -86,15 +102,27 @@ function storageAvailable(): boolean {
   }
 }
 
+function removeLegacySnapshot(): void {
+  if (!isBrowser()) return;
+  try {
+    window.sessionStorage.removeItem(LEGACY_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+}
+
 function readSnapshot(): GameEngineSnapshot | null {
   if (!isBrowser()) return null;
   try {
+    // v1 snapshots cannot be migrated: "st" changed meaning and they contain no
+    // pending jackpot or RUSH history. Discard them safely.
+    removeLegacySnapshot();
     const raw = window.sessionStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object") return null;
     const snapshot = parsed as Partial<GameEngineSnapshot>;
-    if (snapshot.version !== 1) return null;
+    if (snapshot.version !== 2) return null;
     return snapshot as GameEngineSnapshot;
   } catch {
     return null;
@@ -105,6 +133,7 @@ function persist(): void {
   if (!engine || !isBrowser()) return;
   try {
     window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(engine.snapshot()));
+    removeLegacySnapshot();
   } catch {
     // Storage may be full or disabled; the in-memory engine remains usable.
   }
@@ -157,6 +186,9 @@ export const PachinkoGameCore: PachinkoGameCoreApi = {
   holdCount(): number {
     return enabled ? ensureEngine().holdCount : 0;
   },
+  activeHoldCount(): number {
+    return enabled ? ensureEngine().activeHoldCount : 0;
+  },
   phase(): GamePhase {
     return enabled ? ensureEngine().phase : "normal";
   },
@@ -172,17 +204,47 @@ export const PachinkoGameCore: PachinkoGameCoreApi = {
       isLUSH: spec.states.lush.enabled,
     };
   },
+  rushState(): RushState | null {
+    return enabled ? ensureEngine().rushState : null;
+  },
+  pendingJackpot(): PendingJackpot | null {
+    return enabled ? ensureEngine().pendingJackpot : null;
+  },
+  lastResolution(): JackpotResolution | null {
+    return enabled ? ensureEngine().lastResolution : null;
+  },
+  lastRushSession(): RushSessionResult | null {
+    return enabled ? ensureEngine().lastRushSession : null;
+  },
   handleEntry(event: EntryEvent): EntryOutcome {
     if (!enabled) throw new Error("Pachinko game core is disabled");
     const result = ensureEngine().handleEntry(event);
     persist();
     return result;
   },
+  handleRushEntry(event: EntryEvent): RushSpinResult | null {
+    if (!enabled) throw new Error("Pachinko game core is disabled");
+    const result = ensureEngine().handleRushEntry(event);
+    persist();
+    return result;
+  },
+  debugStartRush(): JackpotResolution | null {
+    if (!enabled) throw new Error("Pachinko game core is disabled");
+    const resolution = ensureEngine().debugStartRush();
+    persist();
+    return resolution;
+  },
   consumeHold(): HoldConsumeResult {
     if (!enabled) throw new Error("Pachinko game core is disabled");
     const result = ensureEngine().consumeHold();
     persist();
     return result;
+  },
+  finishJackpot(): JackpotResolution | null {
+    if (!enabled) throw new Error("Pachinko game core is disabled");
+    const resolution = ensureEngine().finishJackpot();
+    persist();
+    return resolution;
   },
   snapshot(): GameEngineSnapshot {
     if (!enabled) throw new Error("Pachinko game core is disabled");
@@ -198,6 +260,7 @@ export const PachinkoGameCore: PachinkoGameCoreApi = {
     if (isBrowser()) {
       try {
         window.sessionStorage.removeItem(STORAGE_KEY);
+        window.sessionStorage.removeItem(LEGACY_STORAGE_KEY);
       } catch {
         // ignore
       }

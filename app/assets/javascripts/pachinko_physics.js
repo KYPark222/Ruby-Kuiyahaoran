@@ -13,6 +13,44 @@
   const DEFAULT_LAUNCH = { ...root.PachinkoPhysicsConfig.launchMode().position, velocity: root.PachinkoPhysicsConfig.velocityForMode() };
   const instances = new WeakMap();
 
+  /**
+   * Pre-compute the RUSH rail guide so a launch can follow a fixed, visible
+   * path from the launcher to the right award instead of being placed there.
+   */
+  function buildRushGuide(guide) {
+    if (!guide || !Array.isArray(guide.path) || guide.path.length < 2) return null;
+    const points = guide.path.map(([x, y]) => ({ x: Number(x), y: Number(y) }));
+    if (points.some(({ x, y }) => !Number.isFinite(x) || !Number.isFinite(y))) return null;
+    const lengths = [0];
+    let totalLength = 0;
+    for (let index = 1; index < points.length; index += 1) {
+      totalLength += Math.hypot(points[index].x - points[index - 1].x, points[index].y - points[index - 1].y);
+      lengths.push(totalLength);
+    }
+    return Object.freeze({
+      points,
+      lengths,
+      totalLength,
+      speed: Math.max(1, Number(guide.speed) || 12)
+    });
+  }
+
+  function pointOnGuide(guide, distance) {
+    const clamped = Math.max(0, Math.min(distance, guide.totalLength));
+    let index = 1;
+    while (index < guide.lengths.length - 1 && guide.lengths[index] < clamped) index += 1;
+    const startLength = guide.lengths[index - 1];
+    const endLength = guide.lengths[index];
+    const span = endLength - startLength || 1;
+    const ratio = (clamped - startLength) / span;
+    const start = guide.points[index - 1];
+    const end = guide.points[index];
+    return {
+      x: start.x + (end.x - start.x) * ratio,
+      y: start.y + (end.y - start.y) * ratio
+    };
+  }
+
   function createSimulation({ Matter, svg, canvas, options = {} }) {
     const { Engine, Bodies, Body, Composite } = Matter;
     const engine = Engine.create({
@@ -31,6 +69,9 @@
     const launchStabilizations = new Map();
     const entryElement = svg.querySelector(CONFIG.entry.selector);
     const aperture = ENTRY.readEllipse(entryElement);
+    const awardElement = svg.querySelector(CONFIG.entry.awardSelector);
+    const awardAperture = ENTRY.readEllipse(awardElement);
+    const rushGuide = buildRushGuide(CONFIG.entry.rushGuide);
     const context = canvas.getContext("2d");
     const pixelRatio = Math.min(root.devicePixelRatio || 1, 2);
     let running = false;
@@ -41,6 +82,7 @@
     let resumeAfterVisibility = false;
     let debug = options.debug === true;
     let statsListener = options.onStatsChange || null;
+    let rushMode = options.rushMode === true;
 
     function notifyStats() {
       if (typeof statsListener === "function") statsListener(registry.snapshot());
@@ -194,6 +236,25 @@
         context.fill();
       });
       if (debug) drawDebug();
+      if (rushMode || [...ballBodies.values()].some((ball) => ball.guide)) drawRushGuide();
+    }
+
+    function drawRushGuide() {
+      if (!rushGuide) return;
+      context.save();
+      context.beginPath();
+      rushGuide.points.forEach((point, index) => {
+        if (index === 0) context.moveTo(point.x, point.y);
+        else context.lineTo(point.x, point.y);
+      });
+      context.setLineDash([]);
+      context.lineWidth = 5;
+      context.strokeStyle = "#ffd15c4d";
+      context.stroke();
+      context.lineWidth = 1.5;
+      context.strokeStyle = "#ffe9a8b3";
+      context.stroke();
+      context.restore();
     }
 
     function drawDebug() {
@@ -221,6 +282,13 @@
         context.beginPath();
         context.ellipse(aperture.cx, aperture.cy, aperture.rx, aperture.ry, 0, 0, Math.PI * 2);
         context.strokeStyle = "#7dff77";
+        context.stroke();
+      }
+
+      if (awardAperture) {
+        context.beginPath();
+        context.ellipse(awardAperture.cx, awardAperture.cy, awardAperture.rx, awardAperture.ry, 0, 0, Math.PI * 2);
+        context.strokeStyle = "#ffd166";
         context.stroke();
       }
 
@@ -304,7 +372,11 @@
       launchStabilizations.delete(body.id);
       const ball = ballBodies.get(body.id);
       if (!ball) return false;
-      ball.state = outcome === "hit" ? "entered" : (outcome === "escaped" ? "discharged" : "cancelled");
+      ball.state = outcome === "hit"
+        ? "entered"
+        : outcome === "award"
+          ? "award"
+          : (outcome === "escaped" ? "discharged" : "cancelled");
       registry.resolve(body.id, outcome);
       if (typeof options.onOutcome === "function") options.onOutcome(body, ball.state);
       notifyStats();
@@ -313,12 +385,15 @@
       return true;
     }
 
-    function resolveEntry(body) {
+    function resolveEntry(body, source = "normal", sensor = "entry") {
       const ball = ballBodies.get(body.id);
-      if (!ball || ball.state !== "falling" || !aperture) return false;
-      ball.state = "entered";
-      if (!removeBall(body, "hit")) return false;
-      const detail = { ballId: String(body.id) };
+      if (!ball || ball.state !== "falling") return false;
+      if (source === "normal" && !aperture) return false;
+      if (source === "right" && !awardAperture) return false;
+      const outcome = source === "right" ? "award" : "hit";
+      ball.state = source === "right" ? "award" : "entered";
+      if (!removeBall(body, outcome)) return false;
+      const detail = { ballId: String(body.id), source, sensor };
       if (typeof options.onEntry === "function") options.onEntry(detail);
       if (root.document && typeof root.CustomEvent === "function") {
         root.document.dispatchEvent(new root.CustomEvent("pachinko:entry", { detail }));
@@ -351,14 +426,27 @@
       return body;
     }
 
-    function launchBall({ kind = "ball", mode = CONFIG.launcher.defaultMode, trackTrial = true, velocity: velocityOverride, position: positionOverride, ...overrides } = {}) {
+    function launchBall({ kind = "ball", mode = CONFIG.launcher.defaultMode, trackTrial = true, rushGuide: guidedLaunch = false, velocity: velocityOverride, position: positionOverride, ...overrides } = {}) {
       const profile = root.PachinkoPhysicsConfig.launchMode(mode);
-      const position = positionOverride || options.launchPosition || profile.position;
-      const velocity = velocityOverride || options.launchVelocity || root.PachinkoPhysicsConfig.velocityForMode(mode);
+      let position = positionOverride || options.launchPosition || profile.position;
+      let velocity = velocityOverride || options.launchVelocity || root.PachinkoPhysicsConfig.velocityForMode(mode);
+      // RUSH中は玉をレール状のガイドに乗せ、発射口から右打ちルートを
+      // 通って右のボーナス表示へ運ぶ。軌道上を実際に移動させるので、
+      // 入賞口へワープしたようには見えない。
+      const guided = Boolean(guidedLaunch && rushGuide);
+      if (guided) {
+        position = rushGuide.points[0];
+        velocity = { x: 0, y: 0 };
+      }
+
       const ball = addBall({ x: position.x, y: position.y, radius: CONFIG.ball.radius, velocity, kind, mode, ...overrides });
+      if (guided && ball) {
+        const state = ballBodies.get(ball.id);
+        if (state) state.guide = { distance: 0, speed: rushGuide.speed };
+      }
       // Synthetic probe launches with an explicit position are not fired from the
       // launcher, so they keep plain physics and skip the post-launch assist.
-      const usesConfiguredLauncher = !positionOverride && overrides.x == null && overrides.y == null;
+      const usesConfiguredLauncher = !guided && !positionOverride && overrides.x == null && overrides.y == null;
       const speed = Math.hypot(velocity.x, velocity.y);
       const direction = launchDirectionFor(velocity);
       const stabilization = CONFIG.launcher.stabilization;
@@ -384,12 +472,35 @@
             pin: { radius: options.pinRadius ?? CONFIG.pin.radius, restitution: options.pinRestitution ?? CONFIG.pin.restitution, friction: options.pinFriction ?? CONFIG.pin.friction },
             rail: { thickness: options.railThickness ?? CONFIG.rail.thickness, sampleGap: options.railSampleGap ?? CONFIG.rail.sampleGap, restitution: options.railRestitution ?? CONFIG.rail.restitution, friction: options.railFriction ?? CONFIG.rail.friction },
             lcdGuard: { thickness: options.lcdGuardThickness ?? CONFIG.lcdGuard.thickness, restitution: options.lcdGuardRestitution ?? CONFIG.lcdGuard.restitution, friction: options.lcdGuardFriction ?? CONFIG.lcdGuard.friction },
-            entryAperture: aperture ? { ...aperture } : null
+            entryAperture: aperture ? { ...aperture } : null,
+            awardAperture: awardAperture ? { ...awardAperture } : null
           }
         }
       });
       if (ball && trackTrial) notifyStats();
       return ball;
+    }
+
+    function advanceGuidedBall(ball) {
+      const guide = ball.guide;
+      if (!guide || !rushGuide) return false;
+      const { body } = ball;
+      const from = { x: body.position.x, y: body.position.y };
+      guide.distance = Math.min(rushGuide.totalLength, guide.distance + guide.speed);
+      const target = pointOnGuide(rushGuide, guide.distance);
+      Body.setPosition(body, target);
+      Body.setVelocity(body, { x: target.x - from.x, y: target.y - from.y });
+      if (awardAperture && ENTRY.crossedInto(from, target, awardAperture, ball.radius, CONFIG.entry.ballClearance)) {
+        resolveEntry(body, "right", "award");
+        return true;
+      }
+      // The guide ends inside the award pocket, so the final point is always an
+      // entry even if a substep stepped over the sensor outline.
+      if (guide.distance >= rushGuide.totalLength) {
+        resolveEntry(body, "right", "award");
+        return true;
+      }
+      return false;
     }
 
     function step() {
@@ -399,13 +510,23 @@
         Engine.update(engine, STEP_MS / SUB_STEPS);
         ballBodies.forEach((ball) => {
           const { body } = ball;
+          if (ball.guide) {
+            advanceGuidedBall(ball);
+            return;
+          }
           const speed = Math.hypot(body.velocity.x, body.velocity.y);
           if (speed > MAX_SPEED) {
             Body.setVelocity(body, { x: body.velocity.x * MAX_SPEED / speed, y: body.velocity.y * MAX_SPEED / speed });
           }
           applyLaunchStabilization(ball, STEP_MS / SUB_STEPS);
-          if (aperture && ENTRY.passedThrough(previous.get(body.id), body.position, aperture, ballBodies.get(body.id).radius, CONFIG.entry.ballClearance)) {
-            resolveEntry(body);
+          const previousPosition = previous.get(body.id);
+          const radius = ballBodies.get(body.id).radius;
+          if (aperture && ENTRY.passedThrough(previousPosition, body.position, aperture, radius, CONFIG.entry.ballClearance)) {
+            resolveEntry(body, "normal", "entry");
+            return;
+          }
+          if (awardAperture && ENTRY.crossedInto(previousPosition, body.position, awardAperture, radius, CONFIG.entry.ballClearance)) {
+            resolveEntry(body, "right", "award");
             return;
           }
           ball.stallSteps = speed < CONFIG.capacity.stallSpeed ? ball.stallSteps + 1 : 0;
@@ -480,6 +601,13 @@
       return debug;
     }
 
+    /** Toggle the RUSH rail guide overlay (the launch option still decides guidance). */
+    function setRushMode(enabled) {
+      rushMode = Boolean(enabled);
+      draw();
+      return rushMode;
+    }
+
     function setStatsListener(listener) {
       statsListener = listener;
       notifyStats();
@@ -498,6 +626,7 @@
       stop,
       destroy,
       setDebug,
+      setRushMode,
       setStatsListener,
       stats: registry,
       get ballCount() { return ballBodies.size; },

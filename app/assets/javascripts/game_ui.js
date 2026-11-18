@@ -8,24 +8,30 @@ document.addEventListener("DOMContentLoaded", () => {
   const reels = document.querySelector("#symbol-reels");
   const reelColumns = Array.from(document.querySelectorAll("#symbol-reels [data-symbol-column]"));
   const lcdHint = document.querySelector(".lcd-hint");
+  const rushSummary = document.querySelector("#rush-summary");
   const REEL_TICK_MS = 70;
   const REEL_STOP_DELAYS_MS = [700, 1050, 1400];
   const CHART_WIDTH = 220;
   const CHART_HEIGHT = 92;
   const integerFormatter = new Intl.NumberFormat("ja-JP");
-  const historyKindLabels = { first: "初当たり", st: "ST", lush: "LUSH" };
+  const historyKindLabels = { normal: "初当たり", rush: "RUSH", lush: "LUSH" };
   let holdCount = 0;
   let pendingSpins = 0;
   let spinInProgress = false;
+  let rushEntryInProgress = false;
   let outOfBalls = false;
   let lastHistorySignature = "";
+  let lastRushHistorySignature = "";
   let launchControl = null;
+  let autoMode = window.PachinkoPhysicsConfig?.values?.launcher?.defaultMode || "left";
+  let autoModeChanged = null;
   const gameCore = window.PachinkoGameCore;
   const statsStore = window.PachinkoSessionStats;
   let useGameCore = Boolean(gameCore && gameCore.isEnabled());
 
-  function renderHoldCount(count) {
+  function renderHoldCount(count, activeCount = count) {
     holdCount = Math.max(0, Math.min(4, Number(count) || 0));
+    const active = Math.max(0, Math.min(4, Number(activeCount) || 0));
     document.querySelectorAll(".hold-lights i, .lcd-holds i").forEach((light, index) => {
       light.classList.toggle("hold-on", index < holdCount);
     });
@@ -33,7 +39,22 @@ document.addEventListener("DOMContentLoaded", () => {
     document.querySelector(".lcd-holds")?.setAttribute("aria-label", `保留${holdCount}個`);
     const summary = document.querySelector(".hold-summary small");
     if (summary) summary.textContent = `${holdCount} / 4`;
-    launchControl?.setHoldCount(holdCount);
+    // Frozen holds must not keep the launcher stopped, so the launch control
+    // only sees holds that the current phase can actually consume.
+    launchControl?.setHoldCount(active);
+  }
+
+  function refreshActiveHolds() {
+    if (useGameCore && gameCore) {
+      renderHoldCount(gameCore.holdCount(), gameCore.activeHoldCount());
+    }
+  }
+
+  function switchLaunchMode(mode) {
+    if (mode !== "left" && mode !== "right") return;
+    if (autoMode === mode) return;
+    autoMode = mode;
+    autoModeChanged?.();
   }
 
   function setGameMessage(message) {
@@ -43,12 +64,24 @@ document.addEventListener("DOMContentLoaded", () => {
     if (machineState) machineState.textContent = message;
   }
 
+  /**
+   * RUSH (including its jackpot presentation) uses the guaranteed right award
+   * lane, so every launched ball enters the right bonus display.
+   */
+  function isRushRound() {
+    if (!useGameCore || !gameCore) return false;
+    const phase = gameCore.phase();
+    if (phase === "rush") return true;
+    return phase === "jackpot" && gameCore.pendingJackpot()?.origin === "rush";
+  }
+
   function setLcdState(state) {
     if (lcdInterface) lcdInterface.setAttribute("data-lcd-state", state);
     if (!lcdHint) return;
     lcdHint.textContent = {
       spinning: "抽選中",
       jackpot: "大当たり",
+      rush: "RUSH中",
       miss: "抽選完了",
       normal: "静止画面"
     }[state] || "静止画面";
@@ -109,11 +142,51 @@ document.addEventListener("DOMContentLoaded", () => {
       });
       const type = document.createElement("span");
       type.className = "history-type";
-      type.textContent = `${record.roundCount}R`;
+      type.textContent = record.kind === "rush" ? `${formatInteger(record.payoutBalls)}玉` : `${record.roundCount}R`;
       const mode = document.createElement("span");
       mode.className = "history-mode";
-      mode.textContent = historyKindLabels[record.kind] || "通常";
+      if (record.kind === "normal" && record.rushEntered !== null) {
+        mode.textContent = record.rushEntered ? "RUSH CHANCE 成功" : "RUSH CHANCE 失敗";
+      } else {
+        mode.textContent = historyKindLabels[record.kind] || "通常";
+      }
       item.title = `払出 ${formatInteger(record.payoutBalls)}玉`;
+      item.append(time, type, mode);
+      list.append(item);
+    });
+  }
+
+  function renderRushHistory(snapshot) {
+    const list = document.querySelector("#rush-history");
+    setText("#rush-end-count", String(snapshot.rushEnds));
+    if (!list) return;
+
+    list.replaceChildren();
+    if (snapshot.rushSessions.length === 0) {
+      const empty = document.createElement("li");
+      empty.className = "history-empty";
+      empty.textContent = "まだRUSHはありません";
+      list.append(empty);
+      return;
+    }
+
+    snapshot.rushSessions.forEach((session) => {
+      const item = document.createElement("li");
+      const time = document.createElement("time");
+      const date = new Date(session.at);
+      time.dateTime = date.toISOString();
+      time.textContent = date.toLocaleTimeString("ja-JP", {
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false
+      });
+      const type = document.createElement("span");
+      type.className = "history-type";
+      type.textContent = `${session.jackpotCount}連`;
+      const mode = document.createElement("span");
+      mode.className = "history-mode";
+      mode.textContent = `${formatInteger(session.payoutBalls)}玉`;
+      item.title = `RUSH ${session.jackpotCount}回・払出 ${formatInteger(session.payoutBalls)}玉`;
       item.append(time, type, mode);
       list.append(item);
     });
@@ -171,17 +244,35 @@ document.addEventListener("DOMContentLoaded", () => {
     toggleAmountClass(document.querySelector("#balance-yen-cell"), metrics.balanceYen);
 
     setText("#normal-spins", formatInteger(metrics.normalSpins));
-    setText("#st-spins", formatInteger(metrics.stSpins));
+    setText("#rush-spins", formatInteger(metrics.rushSpins));
     setText("#first-hits", formatInteger(metrics.firstHits));
+    setText("#chance-wins", formatInteger(metrics.rushEntries));
+    setText("#chance-losses", formatInteger(Math.max(0, metrics.firstHits - metrics.rushEntries)));
+    setText("#rush-entries", formatInteger(metrics.rushEntries));
+    setText("#rush-ends", formatInteger(metrics.rushEnds));
+    setText("#rush-jackpots", formatInteger(metrics.rushJackpots));
     setText("#lush-entries", formatInteger(metrics.lushEntries));
     setText("#current-streak", formatInteger(metrics.currentStreak > 1 ? metrics.currentStreak : 0));
     setText("#max-streak", formatInteger(metrics.maxStreak));
+    setText("#max-rush-streak", formatInteger(metrics.maxRushStreak));
+    setText("#average-rush-jackpots", metrics.rushEnds === 0 ? "—" : metrics.averageRushJackpots.toFixed(1));
+    setText(
+      "#rush-continuation-rate",
+      metrics.rushContinuationRatePercent === null
+        ? "—"
+        : `${metrics.rushContinuationRatePercent.toFixed(1)}%`
+    );
     setText("#launched-balls", formatInteger(metrics.launchedBalls));
 
     const historySignature = `${snapshot.jackpotCount}:${snapshot.jackpots[0]?.id || ""}`;
     if (historySignature !== lastHistorySignature) {
       renderJackpotHistory(snapshot);
       lastHistorySignature = historySignature;
+    }
+    const rushHistorySignature = `${snapshot.rushEnds}:${snapshot.rushSessions[0]?.id || ""}`;
+    if (rushHistorySignature !== lastRushHistorySignature) {
+      renderRushHistory(snapshot);
+      lastRushHistorySignature = rushHistorySignature;
     }
     renderBalanceChart(snapshot, metrics);
   }
@@ -191,24 +282,184 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function recordLaunch() {
-    statsStore?.recordLaunch();
+    if (!statsStore) return;
+    statsStore.recordLaunch();
+    // RUSH中は右の入賞口に入った玉が持ち玉へ戻る。発射と同時に相殺する
+    // ことで、持ち玉が一瞬でも減って見えないようにする。
+    if (isRushRound()) statsStore.recordReturn();
     renderSessionStats();
   }
 
   function recordConsumedSpin(phase, outcome) {
     if (!statsStore) return;
-    statsStore.recordSpin(phase === "st" ? "st" : "normal");
-    if (outcome === "jackpot") {
+    statsStore.recordSpin(phase === "rush" ? "rush" : phase === "lush" ? "lush" : "normal");
+    if (!useGameCore && outcome === "jackpot") {
       const info = gameCore?.jackpotInfo?.();
       if (info) {
         statsStore.recordJackpot({
           roundCount: info.roundCount,
           payoutBalls: info.payoutBalls,
-          phase: phase === "st" || phase === "lush" ? phase : "normal"
+          phase: "normal"
         });
       }
     }
     renderSessionStats();
+  }
+
+  function jackpotRoundCount() {
+    return gameCore?.jackpotInfo?.().roundCount ?? 0;
+  }
+
+  /**
+   * Record a committed core resolution exactly once. The core sequence is used
+   * as the idempotency key, so a reload or a second finishJackpot() call cannot
+   * double-count the payout.
+   */
+  function recordResolution(resolution) {
+    if (!statsStore || !resolution) return;
+    const snapshot = statsStore.snapshot();
+    if (snapshot.lastRecordedJackpotSequence >= resolution.sequence) return;
+    statsStore.recordJackpot({
+      sequence: resolution.sequence,
+      roundCount: jackpotRoundCount(),
+      payoutBalls: resolution.payoutBalls,
+      origin: resolution.origin,
+      rushEntered: resolution.rushEntered,
+      stSpinsRemaining: resolution.stSpinsRemaining,
+      at: resolution.at
+    });
+    renderSessionStats();
+  }
+
+  function recordRushSession(session) {
+    if (!statsStore || !session) return;
+    statsStore.recordRushEnd(session);
+    renderSessionStats();
+  }
+
+  function updatePhaseUi() {
+    if (!useGameCore || !gameCore) return;
+    const phase = gameCore.phase();
+    const rushState = gameCore.rushState();
+    const pendingJackpot = gameCore.pendingJackpot();
+    simulation?.setRushMode(isRushRound());
+    if (rushSummary) rushSummary.hidden = phase !== "rush";
+    const chanceSummary = document.querySelector("#chance-summary");
+    const chancePending = phase === "jackpot" && pendingJackpot?.origin === "normal";
+    if (chanceSummary) chanceSummary.hidden = !chancePending;
+    if (chancePending) setText("#chance-result", "抽選中");
+    const rushReturnNote = document.querySelector("#rush-return-note");
+    if (rushReturnNote) rushReturnNote.hidden = !isRushRound();
+    setText("#rush-spins-remaining", rushState ? formatInteger(rushState.spinsRemaining) : "—");
+
+    const lcdMode = document.querySelector(".lcd-mode");
+    if (lcdMode) {
+      const label = phase === "rush"
+        ? " RUSH"
+        : chancePending
+          ? " CHANCE"
+          : phase === "jackpot"
+            ? " BONUS"
+            : " NORMAL";
+      lcdMode.replaceChildren(document.createElement("i"), document.createTextNode(label));
+    }
+
+    if (phase === "rush") {
+      switchLaunchMode("right");
+      setLcdState("rush");
+    } else if (phase === "jackpot") {
+      setLcdState("jackpot");
+      if (chancePending && lcdHint) lcdHint.textContent = "ラッシュチャンス";
+    } else {
+      switchLaunchMode("left");
+      if (pendingSpins === 0 && gameCore.activeHoldCount() > 0) {
+        pendingSpins = gameCore.activeHoldCount();
+        processPendingSpins();
+      }
+    }
+    refreshActiveHolds();
+  }
+
+  function installCoreSubscriptions() {
+    if (!useGameCore || !gameCore) return;
+    gameCore.subscribe("jackpot:resolved", ({ resolution }) => {
+      recordResolution(resolution);
+      if (resolution.origin === "normal") {
+        setGameMessage(
+          resolution.rushEntered
+            ? `RUSH CHANCE成功 +${formatInteger(resolution.payoutBalls)}玉`
+            : `RUSH CHANCE失敗 +${formatInteger(resolution.payoutBalls)}玉`
+        );
+      }
+      updatePhaseUi();
+    });
+    gameCore.subscribe("rush:entered", ({ spins }) => {
+      switchLaunchMode("right");
+      setGameMessage(`RUSH CHANCE成功 → RUSH突入 残り${formatInteger(spins)}回`);
+      updatePhaseUi();
+    });
+    gameCore.subscribe("rush:ended", ({ session }) => {
+      recordRushSession(session);
+      switchLaunchMode("left");
+      setGameMessage("RUSH終了");
+      updatePhaseUi();
+    });
+    gameCore.subscribe("rush:spin", ({ result }) => {
+      if (result.outcome === "miss" && !result.rushEnded) {
+        setGameMessage(`RUSH 残り${formatInteger(result.spinsRemaining)}回`);
+      }
+    });
+    gameCore.subscribe("game:phase", ({ to }) => {
+      if (to === "rush") switchLaunchMode("right");
+      else if (to === "normal") switchLaunchMode("left");
+    });
+  }
+
+  function syncCoreState() {
+    if (!useGameCore || !gameCore) return;
+    if (statsStore) statsStore.bindSession(gameCore.seed());
+    const resolution = gameCore.lastResolution();
+    if (resolution) recordResolution(resolution);
+    const rushSession = gameCore.lastRushSession?.();
+    if (rushSession) recordRushSession(rushSession);
+    if (gameCore.phase() === "jackpot") {
+      const finished = gameCore.finishJackpot();
+      if (finished) {
+        setGameMessage(
+          finished.rushEntered
+            ? `RUSH CHANCE成功 → RUSH突入 残り${formatInteger(finished.stSpinsRemaining)}回`
+            : `RUSH CHANCE失敗 +${formatInteger(finished.payoutBalls)}玉`
+        );
+      }
+    }
+    updatePhaseUi();
+  }
+
+  async function handleRightEntry(detail) {
+    if (!useGameCore || !gameCore || rushEntryInProgress) return;
+    rushEntryInProgress = true;
+    try {
+      const result = gameCore.handleRushEntry({ ballId: detail.ballId });
+      if (!result) return;
+      statsStore?.recordSpin("rush");
+      renderSessionStats();
+      updatePhaseUi();
+      if (result.outcome === "jackpot") {
+        await spinReels("jackpot");
+        const resolution = gameCore.finishJackpot();
+        if (resolution) recordResolution(resolution);
+        updatePhaseUi();
+      } else if (result.rushEnded) {
+        setGameMessage("RUSH終了");
+      } else {
+        setGameMessage(`RUSH 残り${formatInteger(result.spinsRemaining)}回`);
+      }
+    } catch (error) {
+      setGameMessage("RUSH抽選に失敗しました");
+      console.error(error);
+    } finally {
+      rushEntryInProgress = false;
+    }
   }
 
   function randomDigit() {
@@ -316,15 +567,23 @@ document.addEventListener("DOMContentLoaded", () => {
   async function consumeCoreHoldAndSpin() {
     const phaseBefore = gameCore.phase();
     const result = gameCore.consumeHold();
-    renderHoldCount(result.holdCount);
+    refreshActiveHolds();
     if (!result.consumed || !result.hold) {
       pendingSpins = 0;
       return null;
     }
     pendingSpins = Math.max(0, pendingSpins - 1);
     recordConsumedSpin(phaseBefore, result.hold.draw.outcome);
+    updatePhaseUi();
     await consumeRailsHoldWithoutDraw();
     await spinReels(result.hold.draw.outcome);
+    if (result.hold.draw.outcome === "jackpot") {
+      // The payout and RUSH entry decision were drawn at jackpot establishment.
+      // Presentation completion only commits the stored result.
+      const resolution = gameCore.finishJackpot();
+      if (resolution) recordResolution(resolution);
+      updatePhaseUi();
+    }
     return result;
   }
 
@@ -400,7 +659,9 @@ document.addEventListener("DOMContentLoaded", () => {
       maxConcurrent: 20,
       angleJitterDegrees: 1.2
     };
-    let autoMode = window.PachinkoPhysicsConfig?.values?.launcher?.defaultMode || "left";
+    if (window.PachinkoPhysicsConfig?.values?.launcher?.defaultMode) {
+      autoMode = window.PachinkoPhysicsConfig.values.launcher.defaultMode;
+    }
     const stopDelaySeconds = Math.max(0, Number(autoConfig.stopDelayMs) || 600) / 1000;
     const stopButton = document.querySelector("[data-simulation-action='stop']");
 
@@ -457,6 +718,7 @@ document.addEventListener("DOMContentLoaded", () => {
       });
     }
 
+    autoModeChanged = renderLaunchMode;
     renderLaunchMode();
     const initialHoldCount = Number(document.querySelector("#lcd-holds")?.dataset.holdCount);
     if (Number.isFinite(initialHoldCount)) {
@@ -471,9 +733,9 @@ document.addEventListener("DOMContentLoaded", () => {
           pendingSpins = initialHoldCount;
           processPendingSpins();
         } else {
-          renderHoldCount(coreHoldCount);
-          if (coreHoldCount > 0) {
-            pendingSpins = coreHoldCount;
+          renderHoldCount(coreHoldCount, gameCore.activeHoldCount());
+          if (gameCore.activeHoldCount() > 0) {
+            pendingSpins = gameCore.activeHoldCount();
             processPendingSpins();
           }
         }
@@ -505,6 +767,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const ball = simulation.launchBall({
         kind: "game",
         mode: autoMode,
+        rushGuide: isRushRound(),
         velocity: { x: base.x * cos - base.y * sin, y: base.x * sin + base.y * cos }
       });
       if (ball) recordLaunch();
@@ -515,6 +778,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
     document.querySelectorAll("[data-launch-mode]").forEach((button) => {
       button.addEventListener("click", () => {
+        if (useGameCore && gameCore.phase() === "rush" && button.dataset.launchMode !== "right") {
+          setGameMessage("RUSH中は右打ちで抽選します");
+          return;
+        }
         autoMode = button.dataset.launchMode;
         renderLaunchMode();
         if (!hasBallsForLaunch()) {
@@ -522,7 +789,12 @@ document.addEventListener("DOMContentLoaded", () => {
           setGameMessage("持ち玉なし・追加投資");
           return;
         }
-        const ball = simulation.launchBall({ kind: "game", mode: autoMode });
+        const inRush = isRushRound();
+        const ball = simulation.launchBall({
+          kind: "game",
+          mode: autoMode,
+          rushGuide: inRush
+        });
         if (!ball) setGameMessage("玉の上限に達しています");
         else {
           outOfBalls = false;
@@ -563,12 +835,37 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   renderSessionStats();
+  installCoreSubscriptions();
+  syncCoreState();
+
+  document.querySelector("[data-debug-action='start-rush']")?.addEventListener("click", () => {
+    if (!useGameCore || !gameCore) {
+      setGameMessage("ゲームコア有効時のみデバッグ開始できます");
+      return;
+    }
+    try {
+      const resolution = gameCore.debugStartRush();
+      if (!resolution) {
+        setGameMessage("デバッグ開始は通常状態でのみ実行できます");
+        return;
+      }
+      updatePhaseUi();
+      setGameMessage("デバッグ: 初当たり → RUSH CHANCE成功 → RUSH開始");
+    } catch (error) {
+      setGameMessage("デバッグ開始に失敗しました");
+      console.error(error);
+    }
+  });
 
   document.addEventListener("pachinko:entry", async ({ detail }) => {
     if (useGameCore) {
+      if (detail?.source === "right") {
+        await handleRightEntry(detail);
+        return;
+      }
       try {
         const result = gameCore.handleEntry({ ballId: detail.ballId });
-        renderHoldCount(result.holdCount);
+        renderHoldCount(result.holdCount, gameCore.activeHoldCount());
         if (result.accepted) {
           // Mirror the hold into the Rails session before a consume request can
           // arrive, keeping the legacy display counter in the same order.

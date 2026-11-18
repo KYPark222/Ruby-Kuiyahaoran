@@ -4,7 +4,7 @@ import { HoldQueue } from "../../src/core/holds/holdQueue";
 import type { LotteryDraw, LotteryOutcome } from "../../src/core/types";
 
 function makeDraw(outcome: LotteryOutcome = "miss", drawSequence = 1): LotteryDraw {
-  return { outcome, numerator: 1, denominator: 399, drawSequence };
+  return { kind: "normal", outcome, numerator: 1, denominator: 399, drawSequence };
 }
 
 function createQueue(limit = 4) {
