@@ -6,7 +6,7 @@
   </div>
 
   <div class="board-viewport" data-board-scene="orbit-01">
-    <%= image_tag "pachinko-board.png", class: "board-art", alt: "黒い金属フレームと透明レール、ネオン装飾を備えたオリジナルパチンコ盤面" %>
+    <%= image_tag "pachinko-board-kuya.png", class: "board-art", alt: "KUYA店舗の写真を液晶に表示したパチンコ盤面" %>
 
     <svg class="board-component-map" viewBox="0 0 1015 1550" preserveAspectRatio="none" aria-labelledby="board-map-title board-map-description">
       <title id="board-map-title">盤面部品マップ</title>
@@ -93,25 +93,34 @@
         <span class="lcd-mode"><i></i> NORMAL</span>
         <span class="lcd-round">演出表示 / SAMPLE</span>
       </div>
-      <div class="symbol-reels" id="symbol-reels" aria-label="図柄サンプル 7・3・1">
-        <div class="symbol-column" data-symbol-column="left" aria-label="左列 1から9の図柄"><span class="neighbor-symbol">4</span><strong>7</strong><span class="neighbor-symbol">2</span></div>
-        <div class="symbol-column symbol-focus" data-symbol-column="center" aria-label="中列 1から9の図柄"><span class="neighbor-symbol">6</span><strong>3</strong><span class="neighbor-symbol">9</span></div>
-        <div class="symbol-column" data-symbol-column="right" aria-label="右列 1から9の図柄"><span class="neighbor-symbol">8</span><strong>1</strong><span class="neighbor-symbol">5</span></div>
+      <div class="symbol-reels" id="symbol-reels" aria-label="中央横一列に図柄を3つ表示">
+        <div class="symbol-column" data-symbol-column="left" role="group" aria-label="左列 1から9の図柄">
+          <%= image_tag "symbol-4.png", class: "symbol-digit", alt: "4", data: { symbol_digit: 4 } %>
+          <%= image_tag "symbol-7.png", class: "symbol-digit", alt: "7", data: { symbol_digit: 7 } %>
+          <%= image_tag "symbol-2.png", class: "symbol-digit", alt: "2", data: { symbol_digit: 2 } %>
+        </div>
+        <div class="symbol-column symbol-focus" data-symbol-column="center" role="group" aria-label="中列 1から9の図柄">
+          <%= image_tag "symbol-6.png", class: "symbol-digit", alt: "6", data: { symbol_digit: 6 } %>
+          <%= image_tag "symbol-3.png", class: "symbol-digit", alt: "3", data: { symbol_digit: 3 } %>
+          <%= image_tag "symbol-9.png", class: "symbol-digit", alt: "9", data: { symbol_digit: 9 } %>
+        </div>
+        <div class="symbol-column" data-symbol-column="right" role="group" aria-label="右列 1から9の図柄">
+          <%= image_tag "symbol-8.png", class: "symbol-digit", alt: "8", data: { symbol_digit: 8 } %>
+          <%= image_tag "symbol-1.png", class: "symbol-digit", alt: "1", data: { symbol_digit: 1 } %>
+          <%= image_tag "symbol-5.png", class: "symbol-digit", alt: "5", data: { symbol_digit: 5 } %>
+        </div>
       </div>
       <div class="lcd-message" id="lcd-message" role="status">通常状態 <span>—</span> サンプル表示</div>
       <div class="lcd-bottomline">
-        <span>保留</span>
-        <div class="lcd-holds" id="lcd-holds" data-hold-count="<%= @hold_count %>" aria-label="保留<%= @hold_count %>個"><% 4.times do |index| %><i class="<%= "hold-on" if index < @hold_count %>"></i><% end %></div>
+        <div class="lcd-hold-meter">
+          <span class="lcd-hold-label" id="lcd-hold-label">保留</span>
+          <div class="lcd-holds" id="lcd-holds" data-hold-count="<%= @hold_count %>" aria-label="保留<%= @hold_count %>個"><% 4.times do |index| %><i class="<%= "hold-on" if index < @hold_count %>"></i><% end %></div>
+          <strong class="lcd-hold-count" id="lcd-hold-count"><%= @hold_count %> / 4</strong>
+        </div>
         <span class="lcd-hint">静止画面</span>
       </div>
     </section>
 
-    <span class="board-callout callout-pins">遊技釘</span>
-    <span class="board-callout callout-lcd">液晶</span>
-    <span class="board-callout callout-bonus">BONUS表示</span>
-    <span class="board-callout callout-route">玉の通路</span>
-    <span class="board-callout callout-start">始動口</span>
-    <span class="board-callout callout-lower">下部排出口</span>
   </div>
 
   <div class="board-base-strip">

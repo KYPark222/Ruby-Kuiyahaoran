@@ -21,7 +21,7 @@
           <div><dt>差玉</dt><dd id="difference-balls-cell"><span id="difference-balls">±0</span><small>玉</small></dd></div>
           <div><dt>収支</dt><dd id="balance-yen-cell"><span id="balance-yen">±¥0</span></dd></div>
         </dl>
-        <p class="panel-note">持ち玉 = 投資玉 + 払出 − 打ち出し／収支 = 差玉 × 4円<br>初当たり後は必ずRUSH CHANCE。成功1/10で10500玉+RUSH、失敗90%は500玉で通常へ。<br>RUSH中は右の入賞口に入った玉が持ち玉へ戻ります</p>
+        <p class="panel-note">持ち玉 = 投資玉 + 払出 − 打ち出し／収支 = 差玉 × 4円<br>初当たり後は必ずRUSH CHANCE。成功1/10で10500玉+RUSH、失敗90%は500玉で通常へ。<br>RUSH中は右入賞口に入賞すると1玉戻り、保留としてST抽選に使われます</p>
       </section>
 
       <section class="data-panel session-panel">
@@ -86,7 +86,7 @@
         <div class="hold-summary"><span>保留</span><div class="hold-lights" aria-label="保留<%= @hold_count %>個"><% 4.times do |index| %><i class="<%= "hold-on" if index < @hold_count %>"></i><% end %></div><small><%= @hold_count %> / 4</small></div>
         <div class="hold-summary rush-summary" id="rush-summary" hidden><span>RUSH残り</span><small><span id="rush-spins-remaining">—</span>回</small></div>
         <div class="hold-summary chance-summary" id="chance-summary" hidden><span>RUSH CHANCE</span><small id="chance-result">—</small></div>
-        <p class="panel-note" id="rush-return-note" hidden>右打ちの玉はレールで右入賞口へ誘導され、入賞玉は持ち玉へ戻ります</p>
+        <p class="panel-note" id="rush-return-note" hidden>右打ちの玉はレールで右入賞口へ誘導され、入賞で1玉戻って保留に加わります</p>
       </section>
 
       <section class="operation-panel debug-panel" aria-label="テスト用デバッグ操作">

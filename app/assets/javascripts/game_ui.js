@@ -7,10 +7,18 @@ document.addEventListener("DOMContentLoaded", () => {
   const lcdInterface = document.querySelector("#lcd-interface");
   const reels = document.querySelector("#symbol-reels");
   const reelColumns = Array.from(document.querySelectorAll("#symbol-reels [data-symbol-column]"));
+  const symbolImageSources = new Map(
+    Array.from(reels?.querySelectorAll(".symbol-digit[data-symbol-digit]") || []).map((image) => [
+      Number(image.dataset.symbolDigit),
+      image.currentSrc || image.src
+    ])
+  );
   const lcdHint = document.querySelector(".lcd-hint");
   const rushSummary = document.querySelector("#rush-summary");
   const REEL_TICK_MS = 70;
-  const REEL_STOP_DELAYS_MS = [700, 1050, 1400];
+  // Column stop order: first, third, then second (縦1・3・2).
+  const REEL_STOP_DELAYS_MS = [700, 1400, 1050];
+  const REACH_CENTER_ROLL_MS = 3000;
   const CHART_WIDTH = 220;
   const CHART_HEIGHT = 92;
   const integerFormatter = new Intl.NumberFormat("ja-JP");
@@ -18,7 +26,7 @@ document.addEventListener("DOMContentLoaded", () => {
   let holdCount = 0;
   let pendingSpins = 0;
   let spinInProgress = false;
-  let rushEntryInProgress = false;
+  let rushSpinInProgress = false;
   let outOfBalls = false;
   let lastHistorySignature = "";
   let lastRushHistorySignature = "";
@@ -32,13 +40,28 @@ document.addEventListener("DOMContentLoaded", () => {
   function renderHoldCount(count, activeCount = count) {
     holdCount = Math.max(0, Math.min(4, Number(count) || 0));
     const active = Math.max(0, Math.min(4, Number(activeCount) || 0));
-    document.querySelectorAll(".hold-lights i, .lcd-holds i").forEach((light, index) => {
-      light.classList.toggle("hold-on", index < holdCount);
+    const entries = useGameCore && gameCore ? gameCore.holdEntries() : [];
+    const colorNames = { normal: "通常", blue: "青", green: "緑", red: "赤", gold: "金", rainbow: "虹" };
+    document.querySelectorAll(".hold-lights, .lcd-holds").forEach((meter) => {
+      const lights = Array.from(meter.querySelectorAll("i"));
+      lights.forEach((light, index) => {
+        const color = entries[index]?.color || "normal";
+        light.classList.toggle("hold-on", index < holdCount);
+        ["blue", "green", "red", "gold", "rainbow"].forEach((name) => light.classList.toggle(`hold-color-${name}`, index < holdCount && color === name));
+        light.title = index < holdCount ? `${colorNames[color] || "通常"}保留` : "空き";
+      });
+      const descriptions = entries.slice(0, holdCount).map((entry, index) => `${index + 1}個目${colorNames[entry.color || "normal"] || "通常"}`);
+      meter.setAttribute("aria-label", `保留${holdCount}個${descriptions.length ? `、${descriptions.join("、")}` : ""}`);
     });
-    document.querySelector(".hold-lights")?.setAttribute("aria-label", `保留${holdCount}個`);
-    document.querySelector(".lcd-holds")?.setAttribute("aria-label", `保留${holdCount}個`);
     const summary = document.querySelector(".hold-summary small");
     if (summary) summary.textContent = `${holdCount} / 4`;
+    const rushMode = isRushRound();
+    const lcdBottom = document.querySelector(".lcd-bottomline");
+    if (lcdBottom) lcdBottom.classList.toggle("is-rush", rushMode);
+    const lcdLabel = document.querySelector("#lcd-hold-label");
+    if (lcdLabel) lcdLabel.textContent = "保留";
+    const lcdCount = document.querySelector("#lcd-hold-count");
+    if (lcdCount) lcdCount.textContent = `${holdCount} / 4`;
     // Frozen holds must not keep the launcher stopped, so the launch control
     // only sees holds that the current phase can actually consume.
     launchControl?.setHoldCount(active);
@@ -284,9 +307,7 @@ document.addEventListener("DOMContentLoaded", () => {
   function recordLaunch() {
     if (!statsStore) return;
     statsStore.recordLaunch();
-    // RUSH中は右の入賞口に入った玉が持ち玉へ戻る。発射と同時に相殺する
-    // ことで、持ち玉が一瞬でも減って見えないようにする。
-    if (isRushRound()) statsStore.recordReturn();
+    // RUSH中は玉カウンタ入賞時に1玉戻すため、発射時には相殺しない。
     renderSessionStats();
   }
 
@@ -342,7 +363,9 @@ document.addEventListener("DOMContentLoaded", () => {
     const phase = gameCore.phase();
     const rushState = gameCore.rushState();
     const pendingJackpot = gameCore.pendingJackpot();
-    simulation?.setRushMode(isRushRound());
+    const rushDisplay = isRushRound();
+    simulation?.setRushMode(rushDisplay);
+    reels?.setAttribute("aria-label", "中央横一列に図柄を3つ表示");
     if (rushSummary) rushSummary.hidden = phase !== "rush";
     const chanceSummary = document.querySelector("#chance-summary");
     const chancePending = phase === "jackpot" && pendingJackpot?.origin === "normal";
@@ -367,6 +390,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (phase === "rush") {
       switchLaunchMode("right");
       setLcdState("rush");
+      if (gameCore.activeHoldCount() > 0) processPendingRushSpins();
     } else if (phase === "jackpot") {
       setLcdState("jackpot");
       if (chancePending && lcdHint) lcdHint.textContent = "ラッシュチャンス";
@@ -435,30 +459,63 @@ document.addEventListener("DOMContentLoaded", () => {
     updatePhaseUi();
   }
 
-  async function handleRightEntry(detail) {
-    if (!useGameCore || !gameCore || rushEntryInProgress) return;
-    rushEntryInProgress = true;
+  function handleRightEntry(detail) {
+    if (!useGameCore || !gameCore) return;
     try {
       const result = gameCore.handleRushEntry({ ballId: detail.ballId });
-      if (!result) return;
-      statsStore?.recordSpin("rush");
+      if (!result || result.duplicate) return;
+      // 玉カウンタ入賞で1玉獲得。保留が満タンでも玉は戻る。
+      statsStore?.recordReturn();
       renderSessionStats();
-      updatePhaseUi();
-      if (result.outcome === "jackpot") {
-        await spinReels("jackpot");
-        const resolution = gameCore.finishJackpot();
-        if (resolution) recordResolution(resolution);
+      if (result.full) {
+        setGameMessage("RUSH保留満タン");
         updatePhaseUi();
-      } else if (result.rushEnded) {
-        setGameMessage("RUSH終了");
-      } else {
-        setGameMessage(`RUSH 残り${formatInteger(result.spinsRemaining)}回`);
+        return;
+      }
+      if (result.accepted) {
+        updatePhaseUi();
+        processPendingRushSpins();
+      }
+    } catch (error) {
+      setGameMessage("RUSH入賞処理に失敗しました");
+      console.error(error);
+    }
+  }
+
+  /**
+   * RUSH中も通常時と同じく、たまった保留を1個ずつ消費する。
+   * 保留1個の消費 = ST1回転。当たり時はSTが159回へ戻る。
+   */
+  async function processPendingRushSpins() {
+    if (rushSpinInProgress || !useGameCore || !gameCore) return;
+    rushSpinInProgress = true;
+    try {
+      while (gameCore.phase() === "rush" && gameCore.activeHoldCount() > 0) {
+        const result = gameCore.consumeRushHold();
+        if (!result) break;
+        refreshActiveHolds();
+        statsStore?.recordSpin("rush");
+        renderSessionStats();
+        await spinReels(result.outcome, 1.5, result.holdColor, true);
+        if (result.outcome === "jackpot") {
+          const resolution = gameCore.finishJackpot();
+          if (resolution) recordResolution(resolution);
+          updatePhaseUi();
+        } else if (result.rushEnded) {
+          setGameMessage("RUSH終了");
+          updatePhaseUi();
+        } else {
+          setGameMessage(`RUSH 残り${formatInteger(result.spinsRemaining)}回`);
+          updatePhaseUi();
+        }
       }
     } catch (error) {
       setGameMessage("RUSH抽選に失敗しました");
       console.error(error);
     } finally {
-      rushEntryInProgress = false;
+      // The running loop re-checks activeHoldCount after every animation, so
+      // entries that arrive during a spin are picked up without re-entering.
+      rushSpinInProgress = false;
     }
   }
 
@@ -466,63 +523,125 @@ document.addEventListener("DOMContentLoaded", () => {
     return 1 + Math.floor(Math.random() * 9);
   }
 
+  function setColumnSymbols(column, digits) {
+    column.querySelectorAll(".symbol-digit").forEach((image, index) => {
+      const value = digits[index];
+      const source = symbolImageSources.get(value);
+      if (source) image.src = source;
+      image.alt = String(value);
+    });
+  }
+
   function setColumnDigit(column, digit) {
-    const strong = column.querySelector("strong");
-    if (strong) strong.textContent = String(digit);
-    const neighbors = column.querySelectorAll(".neighbor-symbol");
-    if (neighbors[0]) neighbors[0].textContent = String(digit === 1 ? 9 : digit - 1);
-    if (neighbors[1]) neighbors[1].textContent = String(digit === 9 ? 1 : digit + 1);
+    setColumnSymbols(column, [digit === 1 ? 9 : digit - 1, digit, digit === 9 ? 1 : digit + 1]);
   }
 
-  function finalDigitsFor(result) {
-    if (result === "jackpot") return [7, 7, 7];
+  function finalDigitsFor(result, isReach) {
+    if (result === "jackpot") {
+      const digit = randomDigit();
+      return {
+        digits: [digit, digit, digit],
+        grid: [
+          [randomDigit(), digit, randomDigit()],
+          [randomDigit(), digit, randomDigit()],
+          [randomDigit(), digit, randomDigit()]
+        ],
+        cells: [1, 1, 1],
+        label: "中央横"
+      };
+    }
     const digits = [randomDigit(), randomDigit(), randomDigit()];
-    if (digits[0] === digits[1] && digits[1] === digits[2]) digits[2] = (digits[2] % 9) + 1;
-    return digits;
+    if (isReach) {
+      digits[2] = digits[0];
+      if (digits[1] === digits[0]) digits[1] = (digits[1] % 9) + 1;
+    } else if (digits[0] === digits[2]) {
+      digits[2] = (digits[2] % 9) + 1;
+    }
+    return { digits, grid: null, cells: null, label: null };
   }
 
-  function spinReels(result) {
+  function spinReels(result, speedMultiplier = 1, holdColor = "normal", isRushSpin = false) {
     return new Promise((resolve) => {
       if (!reels || reelColumns.length !== 3) {
         resolve();
         return;
       }
 
-      const finalDigits = finalDigitsFor(result);
+      const expectedHitRate = holdColor === "blue" ? (isRushSpin ? 0.18 : 0.08) : 0;
+      const blueReachRate = 0.8;
+      const blueReachOnMiss = (blueReachRate - expectedHitRate) / (1 - expectedHitRate);
+      const ordinaryRushReachOnMiss = 0.035;
+      const isReach = ["green", "red", "gold", "rainbow"].includes(holdColor)
+        || (holdColor === "blue" && (result === "jackpot" || Math.random() < blueReachOnMiss))
+        || (holdColor === "normal" && (result === "jackpot" || Math.random() < (isRushSpin ? ordinaryRushReachOnMiss : 1 / 9)));
+      const finalPattern = finalDigitsFor(result, isReach);
+      const finalDigits = finalPattern.digits;
       const stopped = [false, false, false];
+      const tickMs = Math.max(16, Math.round(REEL_TICK_MS / speedMultiplier));
+      const stopDelays = REEL_STOP_DELAYS_MS.map((delay) => delay / speedMultiplier);
+      if (isReach) {
+        stopDelays[1] = Math.max(stopDelays[0], stopDelays[2]) + REACH_CENTER_ROLL_MS;
+      }
       let elapsed = 0;
+      let reachPresented = false;
 
       reels.classList.remove("is-jackpot", "is-miss");
       reels.classList.add("is-spinning");
+      reels.style.setProperty("--reel-spin-duration", `${120 / speedMultiplier}ms`);
+      reelColumns.forEach((column) => column.classList.add("is-spinning"));
       reels.setAttribute("aria-label", "図柄回転中");
       setLcdState("spinning");
       setGameMessage("抽選中…");
 
       const timer = window.setInterval(() => {
-        elapsed += REEL_TICK_MS;
+        elapsed += tickMs;
         reelColumns.forEach((column, index) => {
           if (!stopped[index]) setColumnDigit(column, randomDigit());
         });
-        REEL_STOP_DELAYS_MS.forEach((delay, index) => {
+        stopDelays.forEach((delay, index) => {
           if (stopped[index] || elapsed < delay) return;
           stopped[index] = true;
-          setColumnDigit(reelColumns[index], finalDigits[index]);
+          const finalColumn = finalPattern.grid?.[index];
+          if (finalColumn) setColumnSymbols(reelColumns[index], finalColumn);
+          else setColumnDigit(reelColumns[index], finalDigits[index]);
+          reelColumns[index].classList.remove("is-spinning");
           reelColumns[index].classList.add("is-stopped");
         });
 
+        if (isReach && stopped[0] && stopped[2] && !reachPresented) {
+          reachPresented = true;
+          reelColumns[0].children[1]?.classList.add("is-reach-symbol");
+          reelColumns[2].children[1]?.classList.add("is-reach-symbol");
+          reelColumns[1].classList.add("is-reach-slow");
+          setGameMessage(isRushSpin ? "RUSHリーチ！チャンス" : "リーチ！");
+        }
+
         if (!stopped.every(Boolean)) return;
         window.clearInterval(timer);
+        if (result === "jackpot" && finalPattern.cells) {
+          finalPattern.cells.forEach((cellIndex, columnIndex) => {
+            reelColumns[columnIndex]?.children[cellIndex]?.classList.add("is-winning-symbol");
+          });
+        }
         reels.classList.remove("is-spinning");
         reels.classList.add(result === "jackpot" ? "is-jackpot" : "is-miss");
-        reels.setAttribute("aria-label", `図柄 ${finalDigits.join("・")}`);
+        reels.setAttribute("aria-label", result === "jackpot"
+          ? `${finalDigits[0]}揃い、${finalPattern.label}`
+          : `図柄 ${finalDigits.join("・")}`);
         setLcdState(result === "jackpot" ? "jackpot" : "miss");
         setGameMessage(result === "jackpot" ? "大当たり" : "抽選：はずれ");
 
         window.setTimeout(() => {
-          reelColumns.forEach((column) => column.classList.remove("is-stopped"));
+          reelColumns.forEach((column) => {
+            column.classList.remove("is-spinning", "is-stopped", "is-reach-slow");
+            column.querySelectorAll(".is-winning-symbol, .is-reach-symbol").forEach((symbol) => {
+              symbol.classList.remove("is-winning-symbol", "is-reach-symbol");
+            });
+          });
+          reels.style.removeProperty("--reel-spin-duration");
           resolve();
-        }, result === "jackpot" ? 1200 : 600);
-      }, REEL_TICK_MS);
+        }, (result === "jackpot" ? 1200 : 600) / speedMultiplier);
+      }, tickMs);
     });
   }
 
@@ -576,7 +695,7 @@ document.addEventListener("DOMContentLoaded", () => {
     recordConsumedSpin(phaseBefore, result.hold.draw.outcome);
     updatePhaseUi();
     await consumeRailsHoldWithoutDraw();
-    await spinReels(result.hold.draw.outcome);
+    await spinReels(result.hold.draw.outcome, 1, result.hold.color);
     if (result.hold.draw.outcome === "jackpot") {
       // The payout and RUSH entry decision were drawn at jackpot establishment.
       // Presentation completion only commits the stored result.

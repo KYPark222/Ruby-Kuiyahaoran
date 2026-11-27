@@ -3,6 +3,7 @@ import type {
   HoldAddResult,
   HoldConsumeResult,
   HoldEntry,
+  HoldColor,
   LotteryDraw,
 } from "../types";
 
@@ -26,6 +27,7 @@ export interface HoldQueueInput {
   readonly source?: EntrySource;
   readonly draw: LotteryDraw;
   readonly createdAt?: number;
+  readonly color?: HoldColor;
 }
 
 const DEFAULT_PROCESSED_LIMIT = 200;
@@ -134,6 +136,7 @@ export class HoldQueue {
       source: input.source ?? "normal",
       draw: { ...input.draw },
       createdAt: input.createdAt ?? this.now(),
+      ...(input.color ? { color: input.color } : {}),
     };
     this.entries.push(entry);
     return { accepted: true, entry, holdCount: this.size };
@@ -147,6 +150,30 @@ export class HoldQueue {
     }
     this.holdIds.delete(hold.id);
     return { consumed: true, hold, holdCount: this.size };
+  }
+
+  /**
+   * Mark a ball as processed without creating a hold. Used when the counter
+   * returns a ball but the hold queue is already full.
+   */
+  markSeen(ballId: string): void {
+    const trimmed = ballId.trim();
+    if (trimmed.length === 0 || trimmed.length > 80) {
+      throw new RangeError("ballId must be between 1 and 80 characters");
+    }
+    this.seenBallIds.add(trimmed);
+    this.trimProcessedBallIds();
+  }
+
+  /**
+   * Drop every pending hold while keeping the processed ball IDs. Used when
+   * RUSH ends and its remaining holds can no longer be spun.
+   */
+  discardPending(): void {
+    for (const entry of this.entries) {
+      this.holdIds.delete(entry.id);
+    }
+    this.entries = [];
   }
 
   clear(): void {

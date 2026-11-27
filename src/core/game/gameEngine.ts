@@ -7,10 +7,14 @@ import type {
   EntryEvent,
   EntryOutcome,
   GamePhase,
+  HoldColor,
+  HoldEntry,
+  LotteryDraw,
   HoldConsumeResult,
   JackpotResolution,
   PendingJackpot,
   RandomSnapshot,
+  RushHoldEntryResult,
   RushSessionResult,
   RushSpinResult,
   RushState,
@@ -23,8 +27,9 @@ export interface GameEngineSnapshot {
   readonly specSchemaVersion: number;
   readonly rng: RandomSnapshot;
   readonly holds: HoldQueueSnapshot;
+  /** RUSH counter holds. Omitted by snapshots created before RUSH holds existed. */
+  readonly rushHolds?: HoldQueueSnapshot;
   readonly lotteryDrawSequence: number;
-  readonly rushProcessedBallIds: readonly string[];
   readonly machine: GameStateMachineSnapshot;
 }
 
@@ -40,6 +45,39 @@ export interface GameEngineOptions {
 
 const DEFAULT_PROCESSED_LIMIT = 200;
 
+function drawHoldColor(draw: LotteryDraw): HoldColor {
+  // RUSH holds use stronger signals. Conditional miss probabilities below are
+  // derived with Bayes' rule so the configured 1/399 and 1/99 hit rates remain.
+  const rush = draw.kind === "rush";
+  const signals = [
+    { color: "blue", hitShare: 0.5, expectation: rush ? 0.18 : 0.08 },
+    { color: "green", hitShare: 0.25, expectation: rush ? 0.35 : 0.2 },
+    { color: "red", hitShare: 0.15, expectation: rush ? 0.8 : 0.65 },
+    { color: "gold", hitShare: 0.07, expectation: rush ? 0.995 : 0.99 },
+    { color: "rainbow", hitShare: 0.02, expectation: rush ? 0.999999 : 0.99999 },
+  ] as const;
+  // Keep visual randomness independent from the seeded jackpot lottery.
+  const roll = Math.random();
+  if (draw.outcome === "jackpot") {
+    let cumulative = 0;
+    for (const signal of signals) {
+      cumulative += signal.hitShare;
+      if (roll < cumulative) return signal.color;
+    }
+    return "normal";
+  }
+
+  const hitRate = draw.numerator / draw.denominator;
+  let cumulative = 0;
+  for (const signal of signals) {
+    const missColorRate = hitRate * signal.hitShare * (1 - signal.expectation)
+      / (signal.expectation * (1 - hitRate));
+    cumulative += missColorRate;
+    if (roll < cumulative) return signal.color;
+  }
+  return "normal";
+}
+
 /**
  * Composition root for the DOM-free game core.
  *
@@ -54,12 +92,12 @@ export class GameEngine {
   private rng: SeededRandom;
   private lottery: LotteryEngine;
   private readonly holds: HoldQueue;
+  private readonly rushHolds: HoldQueue;
   private readonly machine: GameStateMachine;
   private readonly now: () => number;
   private readonly processedLimit: number;
   private readonly idFactory?: (sequence: number) => string;
   private readonly seedText: string;
-  private readonly rushProcessedBallIds = new Set<string>();
 
   constructor(options: GameEngineOptions) {
     this.spec = options.spec;
@@ -93,6 +131,15 @@ export class GameEngine {
       now: this.now,
       snapshot: snapshot?.holds,
     });
+    this.rushHolds = new HoldQueue({
+      limit: options.spec.holdLimit,
+      processedLimit: options.processedLimit,
+      idFactory: options.idFactory
+        ? (sequence) => `rush-${options.idFactory!(sequence)}`
+        : (sequence) => `rush-hold-${String(sequence).padStart(4, "0")}`,
+      now: this.now,
+      snapshot: snapshot?.rushHolds,
+    });
     this.lottery = createLotteryEngine({
       spec: options.spec,
       rng: this.rng,
@@ -103,10 +150,6 @@ export class GameEngine {
       now: this.now,
       snapshot: snapshot?.machine,
     });
-    for (const ballId of snapshot?.rushProcessedBallIds ?? []) {
-      this.rushProcessedBallIds.add(ballId);
-    }
-    this.trimRushProcessedBallIds();
   }
 
   static create(options: GameEngineOptions): GameEngine {
@@ -124,14 +167,21 @@ export class GameEngine {
     return this.seedText;
   }
 
-  /** Total normal holds, including holds frozen during jackpot/RUSH. */
+  /** Holds for the currently displayed mode (normal or RUSH). */
   get holdCount(): number {
-    return this.holds.size;
+    return this.usesRushHolds ? this.rushHolds.size : this.holds.size;
+  }
+
+  /** Queue contents for the LCD hold-color display. */
+  get holdEntries(): readonly HoldEntry[] {
+    return this.usesRushHolds ? this.rushHolds.toArray() : this.holds.toArray();
   }
 
   /** Holds that may be consumed in the current phase. */
   get activeHoldCount(): number {
-    return this.phase === "normal" ? this.holds.size : 0;
+    if (this.phase === "normal") return this.holds.size;
+    if (this.phase === "rush") return this.rushHolds.size;
+    return 0;
   }
 
   get phase(): GamePhase {
@@ -166,9 +216,22 @@ export class GameEngine {
     return this.machine.lastRushResult;
   }
 
-  /** Ball IDs already processed, including consumed holds and RUSH entries. */
+  /** Ball IDs already processed by either the normal or RUSH hold queue. */
   hasProcessedBall(ballId: string): boolean {
-    return this.holds.hasBall(ballId) || this.rushProcessedBallIds.has(ballId);
+    return this.holds.hasBall(ballId) || this.rushHolds.hasBall(ballId);
+  }
+
+  /** Whether the LCD should show the RUSH hold queue. */
+  private get usesRushHolds(): boolean {
+    if (this.phase === "rush") return true;
+    return this.phase === "jackpot" && this.machine.pending?.origin === "rush";
+  }
+
+  /** Whether right-side counter entries may create RUSH holds. */
+  private get rushEntryOpen(): boolean {
+    if (!this.spec.states.st.enabled) return false;
+    if (this.phase === "rush") return true;
+    return this.phase === "jackpot" && this.machine.pending?.origin === "rush";
   }
 
   on<K extends GameEventName>(name: K, listener: GameEventListener<K>): () => void {
@@ -240,6 +303,7 @@ export class GameEngine {
       source: event.source ?? "normal",
       draw,
       createdAt: event.enteredAt ?? this.now(),
+      color: drawHoldColor(draw),
     });
 
     if (!added.accepted) {
@@ -327,29 +391,80 @@ export class GameEngine {
   }
 
   /**
-   * Resolve one right-side RUSH entry immediately.
+   * Add one hold from a right-side counter entry during RUSH.
    *
-   * Returns null for duplicate, wrong-phase or disabled-RUSH entries so the
-   * caller can ignore stale physics events without consuming a spin.
+   * The counter always returns the ball to the player, but the hold only
+   * accumulates while the queue has room. The 1/99 draw is stored on the hold
+   * and is never redrawn; consuming the hold advances the ST counter.
+   *
+   * Entries stay open during a RUSH-origin jackpot presentation so balls that
+   * land while the reels spin are not silently dropped; they are consumed once
+   * the phase returns to RUSH.
+   *
+   * Returns null for wrong-phase or disabled-RUSH entries.
    */
-  handleRushEntry(event: EntryEvent): RushSpinResult | null {
+  handleRushEntry(event: EntryEvent): RushHoldEntryResult | null {
     const ballId = event.ballId.trim();
     if (ballId.length === 0 || ballId.length > 80) {
       throw new RangeError("ballId must be between 1 and 80 characters");
     }
-    if (this.phase !== "rush" || !this.spec.states.st.enabled) return null;
-    if (this.rushProcessedBallIds.has(ballId)) return null;
+    if (!this.rushEntryOpen) return null;
+    if (this.rushHolds.hasBall(ballId)) {
+      return { accepted: false, duplicate: true, full: false, holdCount: this.rushHolds.size };
+    }
+    if (this.rushHolds.isFull) {
+      // Remember the ball so a repeated event cannot fill a later slot, but do
+      // not advance the lottery for a hold that cannot be stored.
+      this.rushHolds.markSeen(ballId);
+      return { accepted: false, duplicate: false, full: true, holdCount: this.rushHolds.size };
+    }
 
-    this.rushProcessedBallIds.add(ballId);
-    this.trimRushProcessedBallIds();
-
-    const at = event.enteredAt ?? this.now();
     const draw = this.lottery.drawRush();
+    const added = this.rushHolds.add({
+      ballId,
+      source: "right",
+      draw,
+      createdAt: event.enteredAt ?? this.now(),
+      color: drawHoldColor(draw),
+    });
+    if (!added.accepted) {
+      return {
+        accepted: false,
+        duplicate: added.reason === "duplicate",
+        full: added.reason === "full",
+        holdCount: added.holdCount,
+      };
+    }
+    return {
+      accepted: true,
+      duplicate: false,
+      full: false,
+      holdCount: added.holdCount,
+      hold: added.entry,
+      draw,
+    };
+  }
 
-    if (draw.outcome === "miss") {
+  /**
+   * Consume one RUSH hold. A miss uses one ST spin; a jackpot stores its
+   * payout and resets ST to the full count after the presentation. When the
+   * last ST spin is used, any remaining RUSH holds are discarded.
+   *
+   * Returns null outside RUSH or when no hold is waiting.
+   */
+  consumeRushHold(): RushSpinResult | null {
+    if (this.phase !== "rush") return null;
+    const consumed = this.rushHolds.consume();
+    if (!consumed.consumed || !consumed.hold) return null;
+
+    const hold = consumed.hold;
+    const at = this.now();
+
+    if (hold.draw.outcome === "miss") {
       const miss = this.machine.resolveRushMiss();
       const result: RushSpinResult = {
-        ballId,
+        ballId: hold.ballId,
+        holdColor: hold.color,
         outcome: "miss",
         payoutBalls: 0,
         payoutIndex: null,
@@ -361,6 +476,9 @@ export class GameEngine {
         at,
       };
       this.bus.emit("rush:spin", { result });
+      if (miss.rushEnded) {
+        this.rushHolds.discardPending();
+      }
       if (miss.session) {
         this.bus.emit("rush:ended", { session: miss.session });
       }
@@ -381,7 +499,8 @@ export class GameEngine {
     this.machine.beginJackpot(pending);
 
     const result: RushSpinResult = {
-      ballId,
+      ballId: hold.ballId,
+      holdColor: hold.color,
       outcome: "jackpot",
       payoutBalls: payout.payoutBalls,
       payoutIndex: payout.weightIndex,
@@ -421,8 +540,8 @@ export class GameEngine {
     this.rng = new SeededRandom(seed);
     this.lottery = createLotteryEngine({ spec: this.spec, rng: this.rng });
     this.holds.clear();
+    this.rushHolds.clear();
     this.machine.reset();
-    this.rushProcessedBallIds.clear();
   }
 
   snapshot(): GameEngineSnapshot {
@@ -432,8 +551,8 @@ export class GameEngine {
       specSchemaVersion: this.spec.schemaVersion,
       rng: this.rng.snapshot(),
       holds: this.holds.snapshot(),
+      rushHolds: this.rushHolds.snapshot(),
       lotteryDrawSequence: this.lottery.drawCount,
-      rushProcessedBallIds: [...this.rushProcessedBallIds],
       machine: this.machine.snapshot(),
     };
   }
@@ -482,13 +601,5 @@ export class GameEngine {
     // The normal draw sequence is retained for audit; the RUSH CHANCE decision
     // is stored in the pending jackpot through its boolean result.
     void drawSequence;
-  }
-
-  private trimRushProcessedBallIds(): void {
-    while (this.rushProcessedBallIds.size > this.processedLimit) {
-      const oldest = this.rushProcessedBallIds.values().next().value;
-      if (oldest === undefined) return;
-      this.rushProcessedBallIds.delete(oldest);
-    }
   }
 }

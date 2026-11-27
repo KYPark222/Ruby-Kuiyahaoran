@@ -6,9 +6,11 @@ import type {
   EntryOutcome,
   GamePhase,
   HoldConsumeResult,
+  HoldEntry,
   JackpotInfo,
   JackpotResolution,
   PendingJackpot,
+  RushHoldEntryResult,
   RushSessionResult,
   RushSpinResult,
   RushState,
@@ -25,6 +27,7 @@ export interface PachinkoGameCoreApi {
   readonly error: string | null;
   isEnabled(): boolean;
   holdCount(): number;
+  holdEntries(): readonly HoldEntry[];
   /** Holds that can be consumed in the current phase (0 outside normal). */
   activeHoldCount(): number;
   phase(): GamePhase;
@@ -35,7 +38,8 @@ export interface PachinkoGameCoreApi {
   lastResolution(): JackpotResolution | null;
   lastRushSession(): RushSessionResult | null;
   handleEntry(event: EntryEvent): EntryOutcome;
-  handleRushEntry(event: EntryEvent): RushSpinResult | null;
+  handleRushEntry(event: EntryEvent): RushHoldEntryResult | null;
+  consumeRushHold(): RushSpinResult | null;
   /** Debug-only: force a first jackpot that enters RUSH. */
   debugStartRush(): JackpotResolution | null;
   consumeHold(): HoldConsumeResult;
@@ -186,6 +190,9 @@ export const PachinkoGameCore: PachinkoGameCoreApi = {
   holdCount(): number {
     return enabled ? ensureEngine().holdCount : 0;
   },
+  holdEntries(): readonly HoldEntry[] {
+    return enabled ? ensureEngine().holdEntries : [];
+  },
   activeHoldCount(): number {
     return enabled ? ensureEngine().activeHoldCount : 0;
   },
@@ -222,9 +229,15 @@ export const PachinkoGameCore: PachinkoGameCoreApi = {
     persist();
     return result;
   },
-  handleRushEntry(event: EntryEvent): RushSpinResult | null {
+  handleRushEntry(event: EntryEvent): RushHoldEntryResult | null {
     if (!enabled) throw new Error("Pachinko game core is disabled");
     const result = ensureEngine().handleRushEntry(event);
+    persist();
+    return result;
+  },
+  consumeRushHold(): RushSpinResult | null {
+    if (!enabled) throw new Error("Pachinko game core is disabled");
+    const result = ensureEngine().consumeRushHold();
     persist();
     return result;
   },

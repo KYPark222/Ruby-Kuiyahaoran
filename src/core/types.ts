@@ -16,6 +16,7 @@ export type LotteryDrawKind = "normal" | "rush";
 
 /** Where a ball entered the game. */
 export type EntrySource = "normal" | "right" | "electric" | "attacker" | "general";
+export type HoldColor = "normal" | "blue" | "green" | "red" | "gold" | "rainbow";
 
 /** Whether a jackpot was triggered from the normal state or during RUSH. */
 export type JackpotOrigin = "normal" | "rush" | "lush";
@@ -76,9 +77,20 @@ export interface RushSessionResult {
   readonly finalStreak: number;
 }
 
+/** Result of a right-side counter entry during RUSH. */
+export interface RushHoldEntryResult {
+  readonly accepted: boolean;
+  readonly duplicate: boolean;
+  readonly full: boolean;
+  readonly holdCount: number;
+  readonly hold?: HoldEntry;
+  readonly draw?: LotteryDraw;
+}
+
 /** Result of a single right-side RUSH spin. */
 export interface RushSpinResult {
   readonly ballId: string;
+  readonly holdColor?: HoldColor;
   readonly outcome: LotteryOutcome;
   readonly payoutBalls: number;
   readonly payoutIndex: number | null;
@@ -108,6 +120,8 @@ export interface HoldEntry {
   readonly source: EntrySource;
   readonly draw: LotteryDraw;
   readonly createdAt: number;
+  /** Visual cue rolled independently from the jackpot lottery. */
+  readonly color?: HoldColor;
 }
 
 /** Raw entry notification from the physics layer. */

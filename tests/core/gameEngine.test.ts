@@ -96,7 +96,7 @@ function createEngineWithRushOutcome(
   spec: MachineSpec = rushEnabledSpec,
 ): {
   engine: GameEngine;
-  result: NonNullable<ReturnType<GameEngine["handleRushEntry"]>>;
+  result: NonNullable<ReturnType<GameEngine["consumeRushHold"]>>;
 } {
   for (let index = 0; index < 5000; index += 1) {
     const seed = `rush-outcome-${index}`;
@@ -110,7 +110,9 @@ function createEngineWithRushOutcome(
     engine.consumeHold();
     engine.finishJackpot();
     if (engine.phase !== "rush") continue;
-    const result = engine.handleRushEntry({ ballId: "right-1" });
+    const holdEntry = engine.handleRushEntry({ ballId: "right-1" });
+    if (!holdEntry?.accepted) continue;
+    const result = engine.consumeRushHold();
     if (result?.outcome === outcome) return { engine, result };
   }
   throw new Error(`could not find a RUSH ${outcome} seed`);
@@ -308,7 +310,9 @@ describe("GameEngine", () => {
   it("freezes normal holds during RUSH and rejects heso entries", () => {
     const engine = createRushEngine({ spec: rushEnabledSpec, extraBallId: "frozen-hold" });
 
-    expect(engine.holdCount).toBe(1);
+    // The LCD shows the RUSH hold queue during RUSH, so the frozen normal hold
+    // is not counted by holdCount even though it is still stored.
+    expect(engine.holdCount).toBe(0);
     expect(engine.activeHoldCount).toBe(0);
     expect(engine.consumeHold()).toEqual({ consumed: false, holdCount: 1, reason: "phase" });
 
@@ -365,15 +369,80 @@ describe("GameEngine", () => {
     });
   });
 
+  it("keeps accepting RUSH holds during the RUSH jackpot presentation", () => {
+    const { engine } = createEngineWithRushOutcome("jackpot", rushPayoutSpec);
+    expect(engine.phase).toBe("jackpot");
+
+    const entry = engine.handleRushEntry({ ballId: "during-jackpot" });
+    expect(entry).toMatchObject({ accepted: true });
+    expect(engine.holdCount).toBe(1);
+
+    const resolution = engine.finishJackpot();
+    expect(resolution).not.toBeNull();
+    expect(engine.phase).toBe("rush");
+    expect(engine.activeHoldCount).toBe(1);
+    expect(engine.consumeRushHold()).not.toBeNull();
+  });
+
   it("ignores duplicate right-side ball IDs without consuming a spin", () => {
     const { engine, result } = createEngineWithRushOutcome("miss");
     const drawCount = engine.drawCount;
     const spins = engine.rushState?.spinsRemaining;
 
-    expect(engine.handleRushEntry({ ballId: "right-1" })).toBeNull();
+    expect(engine.handleRushEntry({ ballId: "right-1" })).toMatchObject({
+      accepted: false,
+      duplicate: true,
+    });
     expect(engine.drawCount).toBe(drawCount);
     expect(engine.rushState?.spinsRemaining).toBe(spins);
     expect(result.outcome).toBe("miss");
+  });
+
+  it("adds a RUSH hold on a counter entry and consumes ST only when spun", () => {
+    const { engine } = createEngineWithRushOutcome("miss");
+    const spins = engine.rushState?.spinsRemaining ?? 0;
+
+    const entry = engine.handleRushEntry({ ballId: "right-2" });
+    expect(entry).toMatchObject({ accepted: true, full: false });
+    expect(engine.activeHoldCount).toBe(1);
+    expect(engine.holdCount).toBe(1);
+    expect(engine.rushState?.spinsRemaining).toBe(spins);
+
+    const spun = engine.consumeRushHold();
+    expect(spun?.outcome).toBe("miss");
+    expect(engine.rushState?.spinsRemaining).toBe(spins - 1);
+    expect(engine.holdCount).toBe(0);
+  });
+
+  it("caps RUSH holds at four and rejects further entries without a draw", () => {
+    const { engine } = createEngineWithRushOutcome("miss");
+    for (let index = 0; index < 4; index += 1) {
+      expect(engine.handleRushEntry({ ballId: `rush-hold-${index}` })).toMatchObject({
+        accepted: true,
+      });
+    }
+    const drawCount = engine.drawCount;
+
+    const full = engine.handleRushEntry({ ballId: "rush-hold-overflow" });
+
+    expect(full).toMatchObject({ accepted: false, full: true, holdCount: 4 });
+    expect(engine.drawCount).toBe(drawCount);
+    expect(engine.activeHoldCount).toBe(4);
+  });
+
+  it("returns no RUSH spin after RUSH has ended", () => {
+    const spec = specWith({
+      normal: { jackpotNumerator: 1, jackpotDenominator: 2 },
+      rush: { jackpotNumerator: 1, jackpotDenominator: 2 },
+      entryRate: { numerator: 1, denominator: 1 },
+      spins: 1,
+    });
+    const { engine, result } = createEngineWithRushOutcome("miss", spec);
+
+    expect(result.rushEnded).toBe(true);
+    expect(engine.phase).toBe("normal");
+    expect(engine.holdCount).toBe(0);
+    expect(engine.consumeRushHold()).toBeNull();
   });
 
   it("ignores right-side entries outside the RUSH phase", () => {
@@ -428,7 +497,21 @@ describe("GameEngine", () => {
     const restored = GameEngine.fromSnapshot(snapshot, { spec });
     expect(restored.phase).toBe("rush");
     expect(restored.rushState?.spinsRemaining).toBe(engine.rushState?.spinsRemaining);
-    expect(restored.handleRushEntry({ ballId: "right-1" })).toBeNull();
+    expect(restored.handleRushEntry({ ballId: "right-1" })).toMatchObject({
+      duplicate: true,
+    });
+  });
+
+  it("restores pending RUSH holds from a snapshot", () => {
+    const { engine } = createEngineWithRushOutcome("miss");
+    engine.handleRushEntry({ ballId: "right-pending" });
+    expect(engine.holdCount).toBe(1);
+
+    const restored = GameEngine.fromSnapshot(engine.snapshot(), { spec: rushEnabledSpec });
+
+    expect(restored.phase).toBe("rush");
+    expect(restored.holdCount).toBe(1);
+    expect(restored.consumeRushHold()).not.toBeNull();
   });
 
   it("rejects snapshots from another machine", () => {

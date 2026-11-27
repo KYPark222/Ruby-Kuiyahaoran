@@ -33,6 +33,7 @@ describe("browser adapter outside a browser", () => {
   it("requires the core to be enabled for gameplay calls", () => {
     expect(() => PachinkoGameCore.handleEntry({ ballId: "ball-1" })).toThrow(/disabled/);
     expect(() => PachinkoGameCore.handleRushEntry({ ballId: "ball-1" })).toThrow(/disabled/);
+    expect(() => PachinkoGameCore.consumeRushHold()).toThrow(/disabled/);
     expect(() => PachinkoGameCore.consumeHold()).toThrow(/disabled/);
     expect(() => PachinkoGameCore.finishJackpot()).toThrow(/disabled/);
     expect(() => PachinkoGameCore.debugStartRush()).toThrow(/disabled/);
