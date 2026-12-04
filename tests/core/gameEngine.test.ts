@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { GameEngine } from "../../src/core/game/gameEngine";
 import { SeededRandom } from "../../src/core/rng/seededRandom";
@@ -197,14 +197,21 @@ describe("GameEngine", () => {
   });
 
   it("produces the same results for the same seed", () => {
-    const play = (seed: string) => {
-      const engine = new GameEngine({ spec: originalSpec, seed, now: () => NOW });
-      const entries = [0, 1, 2, 3].map((index) => engine.handleEntry({ ballId: `ball-${index}` }));
-      const consumed = engine.consumeHold();
-      return { entries, consumed, drawCount: engine.drawCount };
-    };
+    // Hold colors are intentionally drawn from Math.random (presentation only),
+    // so pin it to make the full engine result deterministic.
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.42);
+    try {
+      const play = (seed: string) => {
+        const engine = new GameEngine({ spec: originalSpec, seed, now: () => NOW });
+        const entries = [0, 1, 2, 3].map((index) => engine.handleEntry({ ballId: `ball-${index}` }));
+        const consumed = engine.consumeHold();
+        return { entries, consumed, drawCount: engine.drawCount };
+      };
 
-    expect(play("replay-seed")).toEqual(play("replay-seed"));
+      expect(play("replay-seed")).toEqual(play("replay-seed"));
+    } finally {
+      random.mockRestore();
+    }
   });
 
   it("restores holds, draw results and duplicate history from a snapshot", () => {

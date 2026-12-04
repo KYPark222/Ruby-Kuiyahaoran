@@ -36,16 +36,22 @@ class HomeControllerTest < ActionDispatch::IntegrationTest
     assert_select "#symbol-reels [data-symbol-column]", count: 3
     assert_select "#lcd-message"
     assert_select "#lcd-holds i", count: 4
-    assert_select ".board-callout", count: 6
+    assert_select ".board-callout", count: 0
     assert_select ".money-grid div", count: 4
     assert_select "#current-balls"
     assert_select "#invested-yen"
     assert_select "#payout-balls"
     assert_select "#difference-balls"
     assert_select "#balance-yen"
-    assert_select ".stat-grid div", count: 7
+    assert_select ".stat-grid div", count: 15
     assert_select "#normal-spins"
-    assert_select "#st-spins"
+    assert_select "#rush-spins"
+    assert_select "#chance-wins"
+    assert_select "#chance-losses"
+    assert_select "#rush-entries"
+    assert_select "#rush-ends"
+    assert_select "#rush-jackpots"
+    assert_select "#lcd-hold-label"
     assert_select "#first-hits"
     assert_select "#lush-entries"
     assert_select "#current-streak"
@@ -56,7 +62,7 @@ class HomeControllerTest < ActionDispatch::IntegrationTest
     assert_select "#balance-chart-area"
     assert_select "#balance-chart-zero"
     assert_select "#balance-chart-current"
-    assert_select ".history-list li.history-empty", count: 1
+    assert_select ".history-list li.history-empty", count: 2
     assert_select "#jackpot-history"
     assert_select "#jackpot-count", text: "0"
     assert_select ".live-tag", text: "LIVE"
