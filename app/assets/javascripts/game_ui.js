@@ -286,6 +286,9 @@ document.addEventListener("DOMContentLoaded", () => {
         : `${metrics.rushContinuationRatePercent.toFixed(1)}%`
     );
     setText("#launched-balls", formatInteger(metrics.launchedBalls));
+    document
+      .querySelector("[data-simulation-action='invest']")
+      ?.classList.toggle("is-needed", metrics.currentBalls <= 0);
 
     const historySignature = `${snapshot.jackpotCount}:${snapshot.jackpots[0]?.id || ""}`;
     if (historySignature !== lastHistorySignature) {

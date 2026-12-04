@@ -190,6 +190,8 @@ h1 span { margin-left: 8px; color: #a6b2b8; font-size: 13px; font-weight: 400; }
 .stop-button { color: #f1b6af; }
 .stop-button.is-active { border-color: #b8524b; color: #ffe3de; background: linear-gradient(#44201d, #24100e); box-shadow: inset 0 0 0 1px rgb(255 112 100 / 25%); }
 .investment-button { color: #f0cd7c; }
+.investment-button.is-needed { border-color: #e9b949; color: #fff1bf; background: linear-gradient(#3d3018, #1f180b); box-shadow: 0 0 0 1px #e9b94955; animation: invest-needed-pulse 1.3s ease-in-out infinite; }
+@keyframes invest-needed-pulse { 50% { box-shadow: 0 0 0 1px #e9b949aa, 0 0 14px 3px #e9b94955; } }
 .controls-note { margin: 8px 2px 0; color: #7c888e; font-size: 9px; line-height: 1.5; }
 .physics-calibration { margin-top: 12px; padding: 8px; border: 1px solid #2c3940; border-radius: 5px; background: #0d1419; }
 .physics-calibration summary { color: #aab7bc; font-size: 10px; cursor: pointer; }
@@ -249,7 +251,8 @@ h1 span { margin-left: 8px; color: #a6b2b8; font-size: 13px; font-weight: 400; }
   .symbol-column .is-reach-symbol,
   #symbol-reels.is-jackpot .symbol-column .is-winning-symbol,
   #symbol-reels.is-miss .symbol-column .symbol-digit:nth-child(2),
-  #lcd-interface[data-lcd-state="spinning"] .lcd-mode i {
+  #lcd-interface[data-lcd-state="spinning"] .lcd-mode i,
+  .investment-button.is-needed {
     animation: none;
   }
 }
