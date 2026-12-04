@@ -19,10 +19,12 @@ npm run build
 ## 起動
 
 ```sh
-bundle exec rails server
+bin/dev
 ```
 
 ブラウザで <http://localhost:3000> を開いてください。
+
+`bin/dev` は強制終了などで残った `tmp/pids/server.pid` を自動で掃除してから Rails を起動します。`bundle exec rails server` でも起動できますが、その場合は「A server is already running」と表示されたら `rm tmp/pids/server.pid` で残骸を削除してください。
 
 ## テスト
 

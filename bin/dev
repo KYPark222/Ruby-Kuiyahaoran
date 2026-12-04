@@ -1,2 +1,28 @@
 #!/usr/bin/env ruby
-exec "./bin/rails", "server", *ARGV
+require "fileutils"
+
+APP_ROOT = File.expand_path("..", __dir__)
+
+Dir.chdir(APP_ROOT) do
+  # A crashed or force-killed server leaves tmp/pids/server.pid behind, which
+  # makes `rails server` refuse to boot ("A server is already running") even
+  # though nothing is listening. Remove it when the process no longer exists.
+  pidfile = File.join(APP_ROOT, "tmp/pids/server.pid")
+  if File.exist?(pidfile)
+    pid = File.read(pidfile).to_i
+    alive = pid.positive? && begin
+      Process.kill(0, pid)
+      true
+    rescue Errno::ESRCH
+      false
+    rescue Errno::EPERM
+      true
+    end
+    unless alive
+      warn "Removing stale server PID file (pid #{pid})"
+      FileUtils.rm_f(pidfile)
+    end
+  end
+
+  exec "./bin/rails", "server", *ARGV
+end
