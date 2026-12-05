@@ -530,7 +530,7 @@ export class GameEngine {
     if (this.phase !== "normal" || !this.spec.states.st.enabled) return null;
     const pending: PendingJackpot = {
       origin: "normal",
-      payoutBalls: this.spec.states.st.chancePayouts.success,
+      payoutBalls: 500,
       payoutIndex: null,
       rushEntered: true,
       sequence: this.machine.state.jackpotCount + 1,
@@ -548,7 +548,7 @@ export class GameEngine {
     const chance = this.lottery.drawRushEntry(st.entryRate);
     const pending: PendingJackpot = {
       origin: "normal",
-      payoutBalls: chance.entered ? st.chancePayouts.success : st.chancePayouts.miss,
+      payoutBalls: 500,
       payoutIndex: null,
       rushEntered: chance.entered,
       sequence: this.machine.state.jackpotCount + 1,
@@ -594,22 +594,18 @@ export class GameEngine {
   }
 
   /**
-   * A normal jackpot always runs through RUSH CHANCE. The same 1/10 draw that
-   * decides RUSH entry also selects the payout: success pays the RUSH reward,
-   * a miss pays the smaller reward and returns to normal.
+   * A normal jackpot always awards the initial 500 balls. The RUSH CHANCE draw
+   * decides whether the additional 10R bonus and RUSH entry follow.
    */
   private beginNormalJackpot(drawSequence: number): void {
     const st = this.spec.states.st;
     const sequence = this.machine.state.jackpotCount + 1;
-    let payoutBalls = this.spec.payout.jackpotBalls;
+    let payoutBalls = st.enabled ? 500 : this.spec.payout.jackpotBalls;
     let rushEntered = false;
 
     if (st.enabled) {
       const chance = this.lottery.drawRushEntry(st.entryRate);
       rushEntered = chance.entered;
-      payoutBalls = chance.entered
-        ? st.chancePayouts.success
-        : st.chancePayouts.miss;
     }
 
     const pending: PendingJackpot = {

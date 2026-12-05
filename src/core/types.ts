@@ -52,8 +52,8 @@ export interface PendingJackpot {
   readonly payoutBalls: number;
   readonly payoutIndex: number | null;
   /**
-   * RUSH CHANCE result for a normal jackpot: true = +success payout and RUSH,
-   * false = +miss payout and back to normal. null for RUSH jackpots.
+   * RUSH CHANCE result for a normal jackpot: true = success bonus follows and
+   * enters RUSH, false = challenge fails and returns to normal. null in RUSH.
    */
   readonly rushEntered: boolean | null;
   readonly sequence: number;

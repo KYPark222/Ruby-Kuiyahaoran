@@ -26,6 +26,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const REEL_STOP_DELAYS_MS = [1600, 3200, 2400];
   const RUSH_REEL_STOP_DELAYS_MS = [700, 1400, 1050];
   const REACH_CENTER_ROLL_MS = 3000;
+  const FIRST_HIT_SUCCESS_BONUS = 10500;
   const CHART_WIDTH = 220;
   const CHART_HEIGHT = 92;
   const integerFormatter = new Intl.NumberFormat("ja-JP");
@@ -400,7 +401,7 @@ document.addEventListener("DOMContentLoaded", () => {
     document.querySelector("#round-award-dots")?.setAttribute("aria-label", `アタッカー入賞残り${remaining}個`);
   }
 
-  function playJackpotRounds(pendingJackpot) {
+  function playJackpotRounds(pendingJackpot, displayLabel = null) {
     const payoutBalls = Number(pendingJackpot?.payoutBalls) || 0;
     const roundCount = roundsForPayout(payoutBalls);
     if (!roundDisplay || roundCount === 0) return Promise.resolve();
@@ -421,7 +422,7 @@ document.addEventListener("DOMContentLoaded", () => {
       roundDanceVideo.currentTime = 0;
       roundDanceVideo.play().catch(() => {});
     }
-    setText("#jackpot-round-kind", pendingJackpot.origin === "normal" ? "FIRST HIT BONUS" : "RUSH BONUS");
+    setText("#jackpot-round-kind", displayLabel || (pendingJackpot.origin === "normal" ? "FIRST HIT BONUS" : "RUSH BONUS"));
     renderJackpotRound(session);
     updatePhaseUi();
     setGameMessage("大当たりラウンド中・右打ちでアタッカーへ入賞させてください");
@@ -431,6 +432,14 @@ document.addEventListener("DOMContentLoaded", () => {
     return new Promise((resolve) => {
       session.resolve = resolve;
     });
+  }
+
+  async function playFirstHitSequence(pendingJackpot) {
+    await playJackpotRounds(pendingJackpot, "FIRST HIT 1R");
+    await playFirstHitJudgment(pendingJackpot.rushEntered === true);
+    if (pendingJackpot.rushEntered === true) {
+      await playJackpotRounds({ ...pendingJackpot, payoutBalls: FIRST_HIT_SUCCESS_BONUS }, "RUSH CHALLENGE BONUS 10R");
+    }
   }
 
   function handleJackpotRoundEntry(detail) {
@@ -596,8 +605,8 @@ document.addEventListener("DOMContentLoaded", () => {
       };
       if (resumeRounds) {
         void (async () => {
-          await playJackpotRounds(pending);
-          if (pending?.origin === "normal") await playFirstHitJudgment(pending.rushEntered === true);
+          if (pending?.origin === "normal") await playFirstHitSequence(pending);
+          else await playJackpotRounds(pending);
           await settle();
         })();
       } else void settle();
@@ -854,10 +863,8 @@ document.addEventListener("DOMContentLoaded", () => {
     await spinReels(result.hold.draw.outcome, 1.3, result.hold.color);
     if (result.hold.draw.outcome === "jackpot") {
       const pendingJackpot = gameCore.pendingJackpot();
-      await playJackpotRounds(pendingJackpot);
-      if (pendingJackpot?.origin === "normal") {
-        await playFirstHitJudgment(pendingJackpot.rushEntered === true);
-      }
+      if (pendingJackpot?.origin === "normal") await playFirstHitSequence(pendingJackpot);
+      else await playJackpotRounds(pendingJackpot);
       // The payout and RUSH entry decision were drawn at jackpot establishment.
       // Presentation completion only commits the stored result.
       const resolution = gameCore.finishJackpot();
@@ -1134,7 +1141,8 @@ document.addEventListener("DOMContentLoaded", () => {
       }
       updatePhaseUi();
       setGameMessage("デバッグ: 10R消化中");
-      await playJackpotRounds(pending);
+      await playJackpotRounds(pending, "FIRST HIT 1R");
+      await playJackpotRounds({ ...pending, payoutBalls: FIRST_HIT_SUCCESS_BONUS }, "RUSH CHALLENGE BONUS 10R");
       const resolution = gameCore.finishJackpot();
       if (resolution) recordResolution(resolution);
       updatePhaseUi();
@@ -1158,8 +1166,7 @@ document.addEventListener("DOMContentLoaded", () => {
       }
       updatePhaseUi();
       setGameMessage("初当たり RUSH CHANCE判定中…");
-      await playJackpotRounds(pending);
-      await playFirstHitJudgment(pending.rushEntered === true);
+      await playFirstHitSequence(pending);
       const resolution = gameCore.finishJackpot();
       if (resolution) recordResolution(resolution);
       updatePhaseUi();
