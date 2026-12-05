@@ -42,6 +42,10 @@ export interface PachinkoGameCoreApi {
   consumeRushHold(): RushSpinResult | null;
   /** Debug-only: force a first jackpot that enters RUSH. */
   debugStartRush(): JackpotResolution | null;
+  /** Debug-only: stage a guaranteed RUSH success before payout animation. */
+  debugStartRushPending(): PendingJackpot | null;
+  /** Debug-only: create a first-hit judgment and leave it pending for presentation. */
+  debugStartFirstHit(): PendingJackpot | null;
   consumeHold(): HoldConsumeResult;
   finishJackpot(): JackpotResolution | null;
   snapshot(): GameEngineSnapshot;
@@ -246,6 +250,18 @@ export const PachinkoGameCore: PachinkoGameCoreApi = {
     const resolution = ensureEngine().debugStartRush();
     persist();
     return resolution;
+  },
+  debugStartRushPending(): PendingJackpot | null {
+    if (!enabled) throw new Error("Pachinko game core is disabled");
+    const pending = ensureEngine().debugStartRushPending();
+    persist();
+    return pending;
+  },
+  debugStartFirstHit(): PendingJackpot | null {
+    if (!enabled) throw new Error("Pachinko game core is disabled");
+    const pending = ensureEngine().debugStartFirstHit();
+    persist();
+    return pending;
   },
   consumeHold(): HoldConsumeResult {
     if (!enabled) throw new Error("Pachinko game core is disabled");

@@ -91,8 +91,11 @@
 
       <section class="operation-panel debug-panel" aria-label="テスト用デバッグ操作">
         <header class="panel-heading"><div><span class="panel-kicker">DEBUG</span><h2>テスト用</h2></div><span class="sample-tag debug-tag">一時機能</span></header>
-        <button type="button" class="debug-button" data-debug-action="start-rush">初当たりから開始</button>
-        <p class="debug-note">初当たりを発生させ、RUSH CHANCE成功（10500玉）で必ずRUSHへ突入します。テスト終了後に削除する機能です。</p>
+        <div class="debug-actions">
+          <button type="button" class="debug-button" data-debug-action="start-rush">RUSHからスタート</button>
+          <button type="button" class="debug-button" data-debug-action="start-judgment">初当たりジャッジからスタート</button>
+        </div>
+        <p class="debug-note">RUSH開始、または初当たりのRUSH CHANCE判定動画を確認できます。テスト終了後に削除する機能です。</p>
       </section>
 
       <section class="operation-panel control-panel">

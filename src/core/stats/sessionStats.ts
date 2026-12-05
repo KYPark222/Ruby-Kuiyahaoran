@@ -102,6 +102,8 @@ export interface SessionJackpotInput {
   readonly sequence?: number;
   readonly roundCount: number;
   readonly payoutBalls: number;
+  /** True when payoutBalls were already credited incrementally during rounds. */
+  readonly payoutAlreadyCredited?: boolean;
   readonly origin?: JackpotOrigin;
   readonly phase?: GamePhase;
   readonly rushEntered?: boolean | null;
@@ -287,6 +289,15 @@ export class SessionStats {
     this.maybeRecordBalancePoint(this.now());
   }
 
+  /** Credit payout balls as an attacker entry is consumed. */
+  recordPayout(count: number): void {
+    if (!Number.isInteger(count) || count < 1) {
+      throw new RangeError("payout count must be a positive integer");
+    }
+    this.payoutBalls += count;
+    this.maybeRecordBalancePoint(this.now());
+  }
+
   /** Record a processed spin. RUSH and LUSH spins are separated from normal spins. */
   recordSpin(phase: GamePhase = "normal"): void {
     if (phase === "rush") {
@@ -332,7 +343,7 @@ export class SessionStats {
       this.maxRushStreak = Math.max(this.maxRushStreak, this.currentStreak);
     }
 
-    this.payoutBalls += payoutBalls;
+    if (input.payoutAlreadyCredited !== true) this.payoutBalls += payoutBalls;
     this.jackpotCount = Math.max(this.jackpotCount + 1, sequence);
     this.lastRecordedJackpotSequence = sequence;
     const record: JackpotRecord = {

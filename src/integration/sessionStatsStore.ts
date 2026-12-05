@@ -24,6 +24,7 @@ export interface PachinkoSessionStatsApi {
   bindSession(sessionKey: string): SessionStatsSnapshot;
   recordLaunch(count?: number): SessionStatsSnapshot;
   recordReturn(count?: number): SessionStatsSnapshot;
+  recordPayout(count: number): SessionStatsSnapshot;
   recordSpin(phase?: GamePhase): SessionStatsSnapshot;
   recordJackpot(input: SessionJackpotInput): JackpotRecord | null;
   recordRushEnd(session: RushSessionResult): RushSessionRecord | null;
@@ -127,6 +128,10 @@ export const PachinkoSessionStats: PachinkoSessionStatsApi = {
   },
   recordReturn(count = 1): SessionStatsSnapshot {
     ensure().recordReturn(count);
+    return commit();
+  },
+  recordPayout(count: number): SessionStatsSnapshot {
+    ensure().recordPayout(count);
     return commit();
   },
   recordSpin(phase: GamePhase = "normal"): SessionStatsSnapshot {

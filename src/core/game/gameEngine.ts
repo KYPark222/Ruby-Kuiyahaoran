@@ -521,6 +521,12 @@ export class GameEngine {
    * panel once testing is finished.
    */
   debugStartRush(): JackpotResolution | null {
+    if (!this.debugStartRushPending()) return null;
+    return this.finishJackpot();
+  }
+
+  /** Debug-only: stage the guaranteed first-hit success before its payout animation. */
+  debugStartRushPending(): PendingJackpot | null {
     if (this.phase !== "normal" || !this.spec.states.st.enabled) return null;
     const pending: PendingJackpot = {
       origin: "normal",
@@ -532,7 +538,25 @@ export class GameEngine {
       stSpinsBefore: this.machine.state.rushSpinsRemaining,
     };
     this.machine.beginJackpot(pending);
-    return this.finishJackpot();
+    return pending;
+  }
+
+  /** Debug-only: begin a normal first jackpot and leave its RUSH CHANCE pending. */
+  debugStartFirstHit(): PendingJackpot | null {
+    if (this.phase !== "normal" || !this.spec.states.st.enabled) return null;
+    const st = this.spec.states.st;
+    const chance = this.lottery.drawRushEntry(st.entryRate);
+    const pending: PendingJackpot = {
+      origin: "normal",
+      payoutBalls: chance.entered ? st.chancePayouts.success : st.chancePayouts.miss,
+      payoutIndex: null,
+      rushEntered: chance.entered,
+      sequence: this.machine.state.jackpotCount + 1,
+      at: this.now(),
+      stSpinsBefore: this.machine.state.rushSpinsRemaining,
+    };
+    this.machine.beginJackpot(pending);
+    return pending;
   }
 
   /** Rebuild from a snapshot, or start a fresh deterministic game. */

@@ -110,6 +110,20 @@
           <%= image_tag "symbol-5.png", class: "symbol-digit", alt: "5", data: { symbol_digit: 5 } %>
         </div>
       </div>
+      <video class="lcd-judgment-video" id="first-hit-judgment-video" playsinline preload="auto" aria-label="初当たりのラッシュチャンス判定演出" hidden></video>
+      <section class="jackpot-round-display" id="jackpot-round-display" aria-live="polite" aria-label="大当たりラウンド進行" hidden>
+        <video class="round-dance-background" id="round-dance-background" src="/videos/round-consumption-dance.mp4" loop muted playsinline preload="auto" aria-hidden="true"></video>
+        <div class="round-display-top"><strong id="jackpot-round-number">ROUND 1</strong><div><span>CURRENT PAYOUT</span><strong><span id="jackpot-round-points">0</span><small>pt</small></strong></div></div>
+        <div class="round-display-center"><span id="jackpot-round-kind">JACKPOT BONUS</span><strong id="jackpot-round-progress">1 / 10 R</strong></div>
+        <div class="round-award-dots" id="round-award-dots" aria-label="アタッカー入賞残り10個"><% 10.times do %><i class="is-active"></i><% end %></div>
+      </section>
+      <section class="jackpot-result-screen" id="jackpot-result-screen" role="status" aria-label="大当たりリザルト" hidden>
+        <div class="result-copy">
+          <p>RESULT</p>
+          <strong>BONUS <span>×</span><b id="result-bonus-count">0</b></strong>
+          <div class="result-payout"><strong id="result-payout-points">0</strong><span>pt</span><b>獲得</b></div>
+        </div>
+      </section>
       <div class="lcd-message" id="lcd-message" role="status">通常状態 <span>—</span> サンプル表示</div>
       <div class="lcd-bottomline">
         <div class="lcd-hold-meter">
