@@ -17,13 +17,13 @@
       return target;
     }
 
-    function recordLaunch({ ballId, strength, parameters }) {
+    function recordLaunch({ ballId, mode, parameters }) {
       if (attempts.has(ballId)) throw new Error(`Ball ${ballId} is already registered`);
       sequence += 1;
       const record = {
         id: `${timestamp()}-${sequence}`,
         ballId,
-        strength,
+        mode,
         parameters: JSON.parse(JSON.stringify(parameters)),
         launchedAt: timestamp(),
         outcome: null,
@@ -35,7 +35,7 @@
     }
 
     function resolve(ballId, outcome) {
-      if (!["hit", "escaped", "cancelled"].includes(outcome)) throw new RangeError(`Unknown outcome: ${outcome}`);
+      if (!["hit", "award", "escaped", "cancelled"].includes(outcome)) throw new RangeError(`Unknown outcome: ${outcome}`);
       const record = attempts.get(ballId);
       if (!record || record.outcome) return false;
       record.outcome = outcome;
@@ -46,15 +46,20 @@
     function aggregate(records) {
       const launched = records.length;
       const hits = records.filter((record) => record.outcome === "hit").length;
+      const awarded = records.filter((record) => record.outcome === "award").length;
       const escaped = records.filter((record) => record.outcome === "escaped").length;
       const cancelled = records.filter((record) => record.outcome === "cancelled").length;
-      const completed = hits + escaped;
-      const measuredRatePercent = completed === 0 ? null : hits / completed * 100;
+      const completed = hits + escaped + awarded;
+      // The heso rate only uses heso outcomes. Right-side award entries are
+      // counted as completed trials but must not dilute the start-pocket rate.
+      const hesoDecisions = hits + escaped;
+      const measuredRatePercent = hesoDecisions === 0 ? null : hits / hesoDecisions * 100;
       return {
         launched,
         completed,
         pending: launched - completed - cancelled,
         hits,
+        awarded,
         escaped,
         cancelled,
         measuredRatePercent,
@@ -64,15 +69,15 @@
     }
 
     function snapshot() {
-      const byStrength = {};
-      for (const strength of new Set(events.map((record) => record.strength))) {
-        byStrength[strength] = aggregate(events.filter((record) => record.strength === strength));
+      const byMode = {};
+      for (const mode of new Set(events.map((record) => record.mode))) {
+        byMode[mode] = aggregate(events.filter((record) => record.mode === mode));
       }
       return {
         sessionId: `physics-${events[0]?.launchedAt || timestamp()}`,
         targetRatePercent: target,
         overall: aggregate(events),
-        byStrength,
+        byMode,
         trials: events.map((record) => ({ ...record, parameters: JSON.parse(JSON.stringify(record.parameters)) }))
       };
     }

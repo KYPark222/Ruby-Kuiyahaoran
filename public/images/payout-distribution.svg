@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1180" viewBox="0 0 1000 1180" role="img" aria-labelledby="title desc">
+  <title id="title">RUSH出玉振り分け</title>
+  <desc id="desc">反時計回りにリセット5%、1500発25%、6000発50%、10500発20%の順で示した円グラフ</desc>
+  <defs>
+    <linearGradient id="header" x2="0" y2="1"><stop stop-color="#238cff"/><stop offset="1" stop-color="#0757d4"/></linearGradient>
+    <style>
+      text{font-family:system-ui,-apple-system,"Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif;font-weight:900}
+      .navy{fill:#10223e}.white{fill:#fff}.title{font-size:42px;letter-spacing:2px}.label{font-size:29px}.major{font-size:34px}.legend{font-size:23px}
+    </style>
+  </defs>
+  <rect width="1000" height="1180" fill="#fff"/>
+  <rect x="12" y="12" width="976" height="1156" rx="8" fill="none" stroke="#1478f4" stroke-width="10"/>
+  <rect x="34" y="34" width="932" height="100" rx="24" fill="url(#header)"/>
+  <text id="title" x="500" y="100" text-anchor="middle" class="white title">RUSH　出玉振り分け</text>
+
+  <g stroke="#fff" stroke-width="5" stroke-linejoin="round">
+    <path d="M500 570L500 180A390 390 0 0 0 379 199Z" fill="#a900a8"/>
+    <path d="M500 570L379 199A390 390 0 0 0 129 690Z" fill="#00bd82"/>
+    <path d="M500 570L129 690A390 390 0 0 0 621 941Z" fill="#1010dc"/>
+    <path d="M500 570L621 941A390 390 0 0 0 871 449Z" fill="#1010dc"/>
+    <path d="M500 570L871 449A390 390 0 0 0 500 180Z" fill="#ff2aa5"/>
+  </g>
+  <path d="M500 570L621 941" stroke="#1010dc" stroke-width="9"/>
+  <text x="278" y="450" text-anchor="middle" class="white label">約1,500発</text>
+  <text x="278" y="500" text-anchor="middle" class="white major">25%</text>
+  <text x="410" y="760" text-anchor="middle" class="white major">約6,000発</text>
+  <text x="410" y="812" text-anchor="middle" class="white title">50%</text>
+  <text x="645" y="374" text-anchor="middle" class="white label">約10,500発</text>
+  <text x="645" y="424" text-anchor="middle" class="white major">20%</text>
+
+  <g>
+    <rect x="105" y="1030" width="26" height="26" fill="#a900a8"/><text x="147" y="1053" class="navy legend">リセット　5%</text>
+    <rect x="510" y="1030" width="26" height="26" fill="#00bd82"/><text x="552" y="1053" class="navy legend">1,500発　25%</text>
+    <rect x="105" y="1080" width="26" height="26" fill="#1010dc"/><text x="147" y="1103" class="navy legend">6,000発　50%</text>
+    <rect x="510" y="1080" width="26" height="26" fill="#ff2aa5"/><text x="552" y="1103" class="navy legend">10,500発　20%</text>
+  </g>
+</svg>
