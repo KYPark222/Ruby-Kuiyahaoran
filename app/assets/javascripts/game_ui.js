@@ -199,59 +199,6 @@ document.addEventListener("DOMContentLoaded", () => {
     return Math.random() < missDevelopmentRate;
   }
 
-  function startReachSuspenseBgm() {
-    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-    if (!AudioContextClass) return () => {};
-    let context;
-    let sequenceTimer;
-    const activeNodes = new Set();
-    try {
-      context = new AudioContextClass();
-      const master = context.createGain();
-      master.gain.value = 0.14;
-      master.connect(context.destination);
-      const notes = [110, 130.81, 164.81, 146.83, 123.47, 98];
-      const playNote = () => {
-        if (context.state === "closed") return;
-        const oscillator = context.createOscillator();
-        const envelope = context.createGain();
-        const now = context.currentTime;
-        oscillator.type = "triangle";
-        oscillator.frequency.value = notes[Math.floor(Math.random() * notes.length)];
-        envelope.gain.setValueAtTime(0.0001, now);
-        envelope.gain.exponentialRampToValueAtTime(0.11, now + 0.06);
-        envelope.gain.exponentialRampToValueAtTime(0.0001, now + 1.1);
-        oscillator.connect(envelope);
-        envelope.connect(master);
-        oscillator.start(now);
-        oscillator.stop(now + 1.12);
-        activeNodes.add(oscillator);
-        oscillator.addEventListener("ended", () => activeNodes.delete(oscillator), { once: true });
-      };
-      const drone = context.createOscillator();
-      const droneGain = context.createGain();
-      drone.type = "sine";
-      drone.frequency.value = 55;
-      droneGain.gain.value = 0.07;
-      drone.connect(droneGain);
-      droneGain.connect(master);
-      drone.start();
-      activeNodes.add(drone);
-      sequenceTimer = window.setInterval(playNote, 520);
-      playNote();
-      context.resume().catch(() => {});
-    } catch (error) {
-      console.warn("Reach BGM could not start", error);
-    }
-    return () => {
-      window.clearInterval(sequenceTimer);
-      activeNodes.forEach((node) => {
-        try { node.stop(); } catch (_) { /* already stopped */ }
-      });
-      context?.close().catch(() => {});
-    };
-  }
-
   function playReachDevelopment(result) {
     if (!reachDevelopmentScreen || !reachDevelopmentVideo) return Promise.resolve();
     reachDevelopmentScreen.hidden = false;
@@ -263,7 +210,6 @@ document.addEventListener("DOMContentLoaded", () => {
       : "/videos/reach-development-failure.mp4";
     reachDevelopmentVideo.currentTime = 0;
     reachDevelopmentVideo.load();
-    const stopBgm = startReachSuspenseBgm();
     let completed = false;
     let resolvePresentation;
     const presentation = new Promise((resolve) => { resolvePresentation = resolve; });
@@ -272,7 +218,6 @@ document.addEventListener("DOMContentLoaded", () => {
       completed = true;
       window.clearTimeout(videoTimeout);
       window.clearTimeout(promptTimeout);
-      stopBgm();
       reachDevelopmentPrompt.hidden = true;
       reachDevelopmentVideo.pause();
       setGameMessage(result === "jackpot" ? "変身成功…！" : "変身するか…！？");
@@ -311,7 +256,6 @@ document.addEventListener("DOMContentLoaded", () => {
       : "/videos/rush-bonus-development-failure.mp4";
     reachDevelopmentVideo.currentTime = 0;
     reachDevelopmentVideo.load();
-    const stopBgm = startReachSuspenseBgm();
     let completed = false;
     let resolvePresentation;
     const presentation = new Promise((resolve) => { resolvePresentation = resolve; });
@@ -320,7 +264,6 @@ document.addEventListener("DOMContentLoaded", () => {
       completed = true;
       window.clearTimeout(videoTimeout);
       window.clearTimeout(promptTimeout);
-      stopBgm();
       reachDevelopmentPrompt.hidden = true;
       reachDevelopmentVideo.pause();
       if (isWin) {
