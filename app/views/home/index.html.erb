@@ -83,7 +83,7 @@
       <section class="operation-panel state-panel">
         <header class="panel-heading"><div><span class="panel-kicker">MACHINE STATUS</span><h2>遊技状態</h2></div></header>
         <div class="machine-state"><i class="state-light"></i><strong>待機中</strong><span>通常状態</span></div>
-        <div class="hold-summary"><span>保留</span><div class="hold-lights" aria-label="保留<%= @hold_count %>個"><% 4.times do |index| %><i class="<%= "hold-on" if index < @hold_count %>"></i><% end %></div><small><%= @hold_count %> / 4</small></div>
+        <div class="hold-summary"><div class="hold-lights" aria-label="保留<%= @hold_count %>個"><% 4.times do |index| %><i class="<%= "hold-on" if index < @hold_count %>"></i><% end %></div></div>
         <div class="hold-summary rush-summary" id="rush-summary" hidden><span>RUSH残り</span><small><span id="rush-spins-remaining">—</span>回</small></div>
         <div class="hold-summary chance-summary" id="chance-summary" hidden><span>RUSH CHANCE</span><small id="chance-result">—</small></div>
         <p class="panel-note" id="rush-return-note" hidden>右打ちの玉はレールで右入賞口へ誘導され、入賞で1玉戻って保留に加わります</p>

@@ -50,11 +50,11 @@ function drawHoldColor(draw: LotteryDraw): HoldColor {
   // derived with Bayes' rule so the configured 1/399 and 1/99 hit rates remain.
   const rush = draw.kind === "rush";
   const signals = [
-    { color: "blue", hitShare: 0.5, expectation: rush ? 0.18 : 0.08 },
-    { color: "green", hitShare: 0.25, expectation: rush ? 0.35 : 0.2 },
-    { color: "red", hitShare: 0.15, expectation: rush ? 0.8 : 0.65 },
-    { color: "gold", hitShare: 0.07, expectation: rush ? 0.995 : 0.99 },
-    { color: "rainbow", hitShare: 0.02, expectation: rush ? 0.999999 : 0.99999 },
+    { color: "blue", hitShare: 0.5, expectation: rush ? 0.3 : 0.08 },
+    { color: "green", hitShare: 0.25, expectation: rush ? 0.55 : 0.2 },
+    { color: "red", hitShare: 0.15, expectation: rush ? 0.88 : 0.65 },
+    { color: "gold", hitShare: 0.07, expectation: rush ? 0.998 : 0.99 },
+    { color: "rainbow", hitShare: 0.02, expectation: rush ? 0.9999999 : 0.99999 },
   ] as const;
   // Keep visual randomness independent from the seeded jackpot lottery.
   const roll = Math.random();

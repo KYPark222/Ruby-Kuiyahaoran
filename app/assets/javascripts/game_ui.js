@@ -6,6 +6,11 @@ document.addEventListener("DOMContentLoaded", () => {
   const targetStatus = document.querySelector("#target-rate-status");
   const lcdInterface = document.querySelector("#lcd-interface");
   const firstHitJudgmentVideo = document.querySelector("#first-hit-judgment-video");
+  const reachDevelopmentScreen = document.querySelector("#reach-development-screen");
+  const reachDevelopmentVideo = document.querySelector("#reach-development-video");
+  const reachDevelopmentPrompt = document.querySelector("#reach-development-prompt");
+  const reachDevelopmentResult = document.querySelector("#reach-development-result");
+  const rushBonusCelebration = document.querySelector("#rush-bonus-celebration");
   const reels = document.querySelector("#symbol-reels");
   const reelColumns = Array.from(document.querySelectorAll("#symbol-reels [data-symbol-column]"));
   const symbolImageSources = new Map(
@@ -19,6 +24,11 @@ document.addEventListener("DOMContentLoaded", () => {
   const roundDisplay = document.querySelector("#jackpot-round-display");
   const roundDanceVideo = document.querySelector("#round-dance-background");
   const resultScreen = document.querySelector("#jackpot-result-screen");
+  const lcdStCounter = document.querySelector("#lcd-st-counter");
+  const lcdHoldQueueVisual = document.querySelector("#lcd-hold-queue-visual");
+  const holdPedestals = Array.from(document.querySelectorAll("#lcd-hold-queue-visual [data-hold-slot]"));
+  const activeHoldCenterImage = holdPedestals[0]?.querySelector(".hold-token");
+  const HOLD_QUEUE_SLOTS = [1, 2, 3, 4];
   const roundDots = Array.from(document.querySelectorAll("#round-award-dots i"));
   const REEL_TICK_MS = 240;
   const RUSH_REEL_TICK_MS = 70;
@@ -37,6 +47,36 @@ document.addEventListener("DOMContentLoaded", () => {
   let rushSpinInProgress = false;
   let jackpotRoundSession = null;
   let resultScreenTimer = null;
+
+  function renderLcdHoldQueue(entries, count) {
+    if (!lcdHoldQueueVisual) return;
+    const queue = entries.length > 0
+      ? entries.slice(0, count)
+      : Array.from({ length: count }, () => ({ color: "normal" }));
+    holdPedestals.forEach((pedestal, index) => {
+      if (index === 0) return;
+      const image = pedestal.querySelector(".hold-token");
+      if (image) image.hidden = true;
+    });
+    queue.slice(0, HOLD_QUEUE_SLOTS.length).forEach((entry, index) => {
+      const slotIndex = HOLD_QUEUE_SLOTS[index];
+      const image = holdPedestals[slotIndex]?.querySelector(".hold-token");
+      if (!image) return;
+      image.dataset.color = entry.color || "normal";
+      image.hidden = false;
+    });
+    lcdHoldQueueVisual.setAttribute("aria-label", `液晶保留${count}個`);
+  }
+
+  function showActiveHoldAtCenter(color = "normal") {
+    if (!activeHoldCenterImage) return;
+    activeHoldCenterImage.dataset.color = color || "normal";
+    activeHoldCenterImage.hidden = false;
+  }
+
+  function hideActiveHoldAtCenter() {
+    if (activeHoldCenterImage) activeHoldCenterImage.hidden = true;
+  }
   let outOfBalls = false;
   let lastHistorySignature = "";
   let lastRushHistorySignature = "";
@@ -63,15 +103,10 @@ document.addEventListener("DOMContentLoaded", () => {
       const descriptions = entries.slice(0, holdCount).map((entry, index) => `${index + 1}個目${colorNames[entry.color || "normal"] || "通常"}`);
       meter.setAttribute("aria-label", `保留${holdCount}個${descriptions.length ? `、${descriptions.join("、")}` : ""}`);
     });
-    const summary = document.querySelector(".hold-summary small");
-    if (summary) summary.textContent = `${holdCount} / 4`;
+    renderLcdHoldQueue(entries, holdCount);
     const rushMode = isRushRound();
     const lcdBottom = document.querySelector(".lcd-bottomline");
     if (lcdBottom) lcdBottom.classList.toggle("is-rush", rushMode);
-    const lcdLabel = document.querySelector("#lcd-hold-label");
-    if (lcdLabel) lcdLabel.textContent = "保留";
-    const lcdCount = document.querySelector("#lcd-hold-count");
-    if (lcdCount) lcdCount.textContent = `${holdCount} / 4`;
     // Frozen holds must not keep the launcher stopped, so the launch control
     // only sees holds that the current phase can actually consume.
     launchControl?.setHoldCount(active);
@@ -144,6 +179,187 @@ document.addEventListener("DOMContentLoaded", () => {
       timeoutId = window.setTimeout(finish, 60000);
       firstHitJudgmentVideo.play().catch(finish);
     });
+  }
+
+  function shouldShowReachDevelopment(result, isRushSpin, holdColor, blueReachOnMiss) {
+    if (result === "jackpot") return true;
+    const hitRate = holdColor === "blue"
+      ? (isRushSpin ? 0.18 : 0.08)
+      : (isRushSpin ? 1 / 99 : 1 / 399);
+    const missReachRate = holdColor === "blue"
+      ? blueReachOnMiss
+      : ["green", "red", "gold", "rainbow"].includes(holdColor)
+        ? 1
+        : isRushSpin ? 0.035 : 1 / 9;
+    if (missReachRate <= 0) return false;
+    const missDevelopmentRate = Math.min(
+      1,
+      (hitRate * 4) / ((1 - hitRate) * missReachRate)
+    );
+    return Math.random() < missDevelopmentRate;
+  }
+
+  function startReachSuspenseBgm() {
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextClass) return () => {};
+    let context;
+    let sequenceTimer;
+    const activeNodes = new Set();
+    try {
+      context = new AudioContextClass();
+      const master = context.createGain();
+      master.gain.value = 0.14;
+      master.connect(context.destination);
+      const notes = [110, 130.81, 164.81, 146.83, 123.47, 98];
+      const playNote = () => {
+        if (context.state === "closed") return;
+        const oscillator = context.createOscillator();
+        const envelope = context.createGain();
+        const now = context.currentTime;
+        oscillator.type = "triangle";
+        oscillator.frequency.value = notes[Math.floor(Math.random() * notes.length)];
+        envelope.gain.setValueAtTime(0.0001, now);
+        envelope.gain.exponentialRampToValueAtTime(0.11, now + 0.06);
+        envelope.gain.exponentialRampToValueAtTime(0.0001, now + 1.1);
+        oscillator.connect(envelope);
+        envelope.connect(master);
+        oscillator.start(now);
+        oscillator.stop(now + 1.12);
+        activeNodes.add(oscillator);
+        oscillator.addEventListener("ended", () => activeNodes.delete(oscillator), { once: true });
+      };
+      const drone = context.createOscillator();
+      const droneGain = context.createGain();
+      drone.type = "sine";
+      drone.frequency.value = 55;
+      droneGain.gain.value = 0.07;
+      drone.connect(droneGain);
+      droneGain.connect(master);
+      drone.start();
+      activeNodes.add(drone);
+      sequenceTimer = window.setInterval(playNote, 520);
+      playNote();
+      context.resume().catch(() => {});
+    } catch (error) {
+      console.warn("Reach BGM could not start", error);
+    }
+    return () => {
+      window.clearInterval(sequenceTimer);
+      activeNodes.forEach((node) => {
+        try { node.stop(); } catch (_) { /* already stopped */ }
+      });
+      context?.close().catch(() => {});
+    };
+  }
+
+  function playReachDevelopment(result) {
+    if (!reachDevelopmentScreen || !reachDevelopmentVideo) return Promise.resolve();
+    reachDevelopmentScreen.hidden = false;
+    reachDevelopmentScreen.classList.remove("is-victory");
+    reachDevelopmentPrompt.hidden = false;
+    reachDevelopmentResult.hidden = true;
+    reachDevelopmentVideo.src = result === "jackpot"
+      ? "/videos/reach-development.mp4"
+      : "/videos/reach-development-failure.mp4";
+    reachDevelopmentVideo.currentTime = 0;
+    reachDevelopmentVideo.load();
+    const stopBgm = startReachSuspenseBgm();
+    let completed = false;
+    let resolvePresentation;
+    const presentation = new Promise((resolve) => { resolvePresentation = resolve; });
+    const finishVideo = () => {
+      if (completed) return;
+      completed = true;
+      window.clearTimeout(videoTimeout);
+      window.clearTimeout(promptTimeout);
+      stopBgm();
+      reachDevelopmentPrompt.hidden = true;
+      reachDevelopmentVideo.pause();
+      setGameMessage(result === "jackpot" ? "変身成功…！" : "変身するか…！？");
+      window.setTimeout(() => {
+        reachDevelopmentScreen.classList.toggle("is-victory", result === "jackpot");
+        reachDevelopmentResult.textContent = result === "jackpot" ? "変身成功！大当り！！" : "変身失敗…";
+        reachDevelopmentResult.hidden = false;
+        setGameMessage(result === "jackpot" ? "大当たり！おめでとう！" : "変身失敗… 抽選：はずれ");
+        window.setTimeout(() => {
+          reachDevelopmentScreen.hidden = true;
+          reachDevelopmentScreen.classList.remove("is-victory");
+          resolvePresentation();
+        }, result === "jackpot" ? 2600 : 1500);
+      }, 900);
+    };
+    const videoTimeout = window.setTimeout(finishVideo, 60000);
+    const promptTimeout = window.setTimeout(() => { reachDevelopmentPrompt.hidden = true; }, 2800);
+    reachDevelopmentVideo.addEventListener("ended", finishVideo, { once: true });
+    reachDevelopmentVideo.addEventListener("error", finishVideo, { once: true });
+    reachDevelopmentVideo.play().catch(finishVideo);
+    return presentation;
+  }
+
+  function playRushBonusDevelopment(result, payoutBalls = 0) {
+    if (!reachDevelopmentScreen || !reachDevelopmentVideo || !rushBonusCelebration) return Promise.resolve();
+    const isWin = result === "jackpot";
+    const isMaximumBonus = isWin && payoutBalls >= 10500;
+    reachDevelopmentScreen.hidden = false;
+    reachDevelopmentScreen.classList.remove("is-victory", "is-6000-bonus", "is-rush-bonus-celebration");
+    reachDevelopmentPrompt.innerHTML = "演出成功で<br>6000BONUS";
+    reachDevelopmentPrompt.hidden = false;
+    reachDevelopmentResult.hidden = true;
+    rushBonusCelebration.hidden = true;
+    reachDevelopmentVideo.src = isWin
+      ? "/videos/rush-bonus-development-success.mp4"
+      : "/videos/rush-bonus-development-failure.mp4";
+    reachDevelopmentVideo.currentTime = 0;
+    reachDevelopmentVideo.load();
+    const stopBgm = startReachSuspenseBgm();
+    let completed = false;
+    let resolvePresentation;
+    const presentation = new Promise((resolve) => { resolvePresentation = resolve; });
+    const finishVideo = () => {
+      if (completed) return;
+      completed = true;
+      window.clearTimeout(videoTimeout);
+      window.clearTimeout(promptTimeout);
+      stopBgm();
+      reachDevelopmentPrompt.hidden = true;
+      reachDevelopmentVideo.pause();
+      if (isWin) {
+        if (isMaximumBonus) {
+          reachDevelopmentScreen.classList.add("is-victory", "is-rush-bonus-celebration");
+          rushBonusCelebration.hidden = false;
+          setGameMessage("10500 BONUS！おめでとう！");
+          window.setTimeout(() => finishPresentation(), 5200);
+        } else {
+          reachDevelopmentScreen.classList.add("is-6000-bonus");
+          reachDevelopmentResult.textContent = "6000 BONUS！";
+          reachDevelopmentResult.hidden = false;
+          setGameMessage("6000 BONUS！");
+          window.setTimeout(() => finishPresentation(), 2600);
+        }
+      } else {
+        reachDevelopmentResult.textContent = "6000 BONUSならず…";
+        reachDevelopmentResult.hidden = false;
+        setGameMessage("発展失敗… 次回に期待！");
+        window.setTimeout(() => finishPresentation(), 1700);
+      }
+    };
+    const finishPresentation = () => {
+      window.clearTimeout(videoTimeout);
+      window.clearTimeout(promptTimeout);
+      reachDevelopmentScreen.hidden = true;
+      reachDevelopmentScreen.classList.remove("is-victory", "is-6000-bonus", "is-rush-bonus-celebration");
+      reachDevelopmentPrompt.innerHTML = "変身チャレンジ成功で<br>大当り！？";
+      reachDevelopmentPrompt.hidden = false;
+      reachDevelopmentResult.hidden = true;
+      rushBonusCelebration.hidden = true;
+      resolvePresentation();
+    };
+    const videoTimeout = window.setTimeout(finishVideo, 60000);
+    const promptTimeout = window.setTimeout(() => { reachDevelopmentPrompt.hidden = true; }, 3000);
+    reachDevelopmentVideo.addEventListener("ended", finishVideo, { once: true });
+    reachDevelopmentVideo.addEventListener("error", finishVideo, { once: true });
+    reachDevelopmentVideo.play().catch(finishVideo);
+    return presentation;
   }
 
   function formatInteger(value) {
@@ -507,6 +723,7 @@ document.addEventListener("DOMContentLoaded", () => {
     simulation?.setRushMode(rushDisplay);
     reels?.setAttribute("aria-label", "中央横一列に図柄を3つ表示");
     if (rushSummary) rushSummary.hidden = phase !== "rush";
+    if (lcdStCounter) lcdStCounter.hidden = phase !== "rush";
     const chanceSummary = document.querySelector("#chance-summary");
     const chancePending = phase === "jackpot" && pendingJackpot?.origin === "normal" && !jackpotRoundSession;
     if (chanceSummary) chanceSummary.hidden = !chancePending;
@@ -514,6 +731,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const rushReturnNote = document.querySelector("#rush-return-note");
     if (rushReturnNote) rushReturnNote.hidden = !isRushRound();
     setText("#rush-spins-remaining", rushState ? formatInteger(rushState.spinsRemaining) : "—");
+    setText("#lcd-st-remaining", rushState ? formatInteger(rushState.spinsRemaining) : "—");
 
     const lcdMode = document.querySelector(".lcd-mode");
     if (lcdMode) {
@@ -655,7 +873,9 @@ document.addEventListener("DOMContentLoaded", () => {
         refreshActiveHolds();
         statsStore?.recordSpin("rush");
         renderSessionStats();
-        await spinReels(result.outcome, 1.5, result.holdColor, true);
+        showActiveHoldAtCenter(result.holdColor);
+        await spinReels(result.outcome, 1.5, result.holdColor, true, result.payoutBalls);
+        hideActiveHoldAtCenter();
         if (result.outcome === "jackpot") {
           await playJackpotRounds(gameCore.pendingJackpot());
           const resolution = gameCore.finishJackpot();
@@ -722,7 +942,7 @@ document.addEventListener("DOMContentLoaded", () => {
     return { digits, grid: null, cells: null, label: null };
   }
 
-  function spinReels(result, speedMultiplier = 1, holdColor = "normal", isRushSpin = false) {
+  function spinReels(result, speedMultiplier = 1, holdColor = "normal", isRushSpin = false, payoutBalls = 0) {
     return new Promise((resolve) => {
       if (!reels || reelColumns.length !== 3) {
         resolve();
@@ -736,6 +956,13 @@ document.addEventListener("DOMContentLoaded", () => {
       const isReach = ["green", "red", "gold", "rainbow"].includes(holdColor)
         || (holdColor === "blue" && (result === "jackpot" || Math.random() < blueReachOnMiss))
         || (holdColor === "normal" && (result === "jackpot" || Math.random() < (isRushSpin ? ordinaryRushReachOnMiss : 1 / 9)));
+      const showRushBonusDevelopment = isRushSpin && (
+        (result === "jackpot" && payoutBalls >= 6000)
+        || (result !== "jackpot" && Math.random() < 0.02)
+      );
+      const showReachDevelopment = !showRushBonusDevelopment
+        && isReach
+        && shouldShowReachDevelopment(result, isRushSpin, holdColor, blueReachOnMiss);
       const finalPattern = finalDigitsFor(result, isReach);
       const finalDigits = finalPattern.digits;
       const stopped = [false, false, false];
@@ -748,6 +975,8 @@ document.addEventListener("DOMContentLoaded", () => {
       }
       let elapsed = 0;
       let reachPresented = false;
+      let finishStarted = false;
+      let timer;
 
       reels.classList.remove("is-jackpot", "is-miss");
       reels.classList.add("is-spinning");
@@ -758,7 +987,35 @@ document.addEventListener("DOMContentLoaded", () => {
       setLcdState("spinning");
       setGameMessage("抽選中…");
 
-      const timer = window.setInterval(() => {
+      const finishSpin = () => {
+        if (finishStarted) return;
+        finishStarted = true;
+        if (result === "jackpot" && finalPattern.cells) {
+          finalPattern.cells.forEach((cellIndex, columnIndex) => {
+            reelColumns[columnIndex]?.children[cellIndex]?.classList.add("is-winning-symbol");
+          });
+        }
+        reels.classList.remove("is-spinning");
+        reels.classList.add(result === "jackpot" ? "is-jackpot" : "is-miss");
+        reels.setAttribute("aria-label", result === "jackpot"
+          ? `${finalDigits[0]}揃い、${finalPattern.label}`
+          : `図柄 ${finalDigits.join("・")}`);
+        setLcdState(result === "jackpot" ? "jackpot" : "miss");
+        setGameMessage(result === "jackpot" ? "大当たり" : "抽選：はずれ");
+
+        window.setTimeout(() => {
+          reelColumns.forEach((column) => {
+            column.classList.remove("is-spinning", "is-stopped", "is-reach-slow");
+            column.querySelectorAll(".is-winning-symbol, .is-reach-symbol").forEach((symbol) => {
+              symbol.classList.remove("is-winning-symbol", "is-reach-symbol");
+            });
+          });
+          reels.style.removeProperty("--reel-spin-duration");
+          resolve();
+        }, (result === "jackpot" ? 1200 : 600) / speedMultiplier);
+      };
+
+      timer = window.setInterval(() => {
         elapsed += tickMs;
         reelColumns.forEach((column, index) => {
           if (!stopped[index]) setColumnDigit(column, randomDigit());
@@ -783,29 +1040,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
         if (!stopped.every(Boolean)) return;
         window.clearInterval(timer);
-        if (result === "jackpot" && finalPattern.cells) {
-          finalPattern.cells.forEach((cellIndex, columnIndex) => {
-            reelColumns[columnIndex]?.children[cellIndex]?.classList.add("is-winning-symbol");
-          });
-        }
-        reels.classList.remove("is-spinning");
-        reels.classList.add(result === "jackpot" ? "is-jackpot" : "is-miss");
-        reels.setAttribute("aria-label", result === "jackpot"
-          ? `${finalDigits[0]}揃い、${finalPattern.label}`
-          : `図柄 ${finalDigits.join("・")}`);
-        setLcdState(result === "jackpot" ? "jackpot" : "miss");
-        setGameMessage(result === "jackpot" ? "大当たり" : "抽選：はずれ");
-
-        window.setTimeout(() => {
-          reelColumns.forEach((column) => {
-            column.classList.remove("is-spinning", "is-stopped", "is-reach-slow");
-            column.querySelectorAll(".is-winning-symbol, .is-reach-symbol").forEach((symbol) => {
-              symbol.classList.remove("is-winning-symbol", "is-reach-symbol");
-            });
-          });
-          reels.style.removeProperty("--reel-spin-duration");
-          resolve();
-        }, (result === "jackpot" ? 1200 : 600) / speedMultiplier);
+        if (showRushBonusDevelopment) playRushBonusDevelopment(result, payoutBalls).then(finishSpin);
+        else if (showReachDevelopment) playReachDevelopment(result).then(finishSpin);
+        else finishSpin();
       }, tickMs);
     });
   }
@@ -860,7 +1097,9 @@ document.addEventListener("DOMContentLoaded", () => {
     recordConsumedSpin(phaseBefore, result.hold.draw.outcome);
     updatePhaseUi();
     await consumeRailsHoldWithoutDraw();
+    showActiveHoldAtCenter(result.hold.color);
     await spinReels(result.hold.draw.outcome, 1.3, result.hold.color);
+    hideActiveHoldAtCenter();
     if (result.hold.draw.outcome === "jackpot") {
       const pendingJackpot = gameCore.pendingJackpot();
       if (pendingJackpot?.origin === "normal") await playFirstHitSequence(pendingJackpot);
@@ -893,7 +1132,9 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     pendingSpins = Math.max(0, pendingSpins - 1);
     recordConsumedSpin("normal", result.result);
+    showActiveHoldAtCenter();
     await spinReels(result.result, 1.3);
+    hideActiveHoldAtCenter();
     return result;
   }
 

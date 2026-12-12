@@ -91,6 +91,7 @@
     <section class="lcd-interface" id="lcd-interface" data-lcd-state="normal" aria-label="液晶サンプル表示">
       <div class="lcd-topline">
         <span class="lcd-mode"><i></i> NORMAL</span>
+        <div class="lcd-st-counter" id="lcd-st-counter" aria-label="ST残り回数" hidden><span>ST</span><strong id="lcd-st-remaining">—</strong><small>回</small></div>
         <span class="lcd-round">演出表示 / SAMPLE</span>
       </div>
       <div class="symbol-reels" id="symbol-reels" aria-label="中央横一列に図柄を3つ表示">
@@ -110,7 +111,25 @@
           <%= image_tag "symbol-5.png", class: "symbol-digit", alt: "5", data: { symbol_digit: 5 } %>
         </div>
       </div>
+      <div class="lcd-hold-queue-visual" id="lcd-hold-queue-visual" aria-label="液晶下部の保留台座">
+        <% 5.times do |index| %>
+          <div class="hold-pedestal" data-hold-slot="<%= index %>">
+            <i class="hold-pedestal-seat" aria-hidden="true"></i>
+            <img class="hold-token" src="<%= image_path("hold-face.png") %>" alt="" hidden>
+          </div>
+        <% end %>
+      </div>
       <video class="lcd-judgment-video" id="first-hit-judgment-video" playsinline preload="auto" aria-label="初当たりのラッシュチャンス判定演出" hidden></video>
+      <section class="reach-development-screen" id="reach-development-screen" aria-live="assertive" aria-label="変身チャレンジ発展演出" hidden>
+        <video id="reach-development-video" playsinline muted preload="auto" aria-label="変身チャレンジ動画"></video>
+        <div class="reach-development-prompt" id="reach-development-prompt">変身チャレンジ成功で<br>大当り！？</div>
+        <div class="reach-development-result" id="reach-development-result" hidden></div>
+        <div class="rush-bonus-celebration" id="rush-bonus-celebration" hidden>
+          <img src="<%= image_path("rush-bonus-congratulations.jpeg") %>" alt="祝福する人物">
+          <strong>おめでとう！</strong>
+          <span>10500 BONUS</span>
+        </div>
+      </section>
       <section class="jackpot-round-display" id="jackpot-round-display" aria-live="polite" aria-label="大当たりラウンド進行" hidden>
         <video class="round-dance-background" id="round-dance-background" src="/videos/round-consumption-dance.mp4" loop muted playsinline preload="auto" aria-hidden="true"></video>
         <div class="round-display-top"><strong id="jackpot-round-number">ROUND 1</strong><div><span>CURRENT PAYOUT</span><strong><span id="jackpot-round-points">0</span><small>pt</small></strong></div></div>
@@ -126,11 +145,7 @@
       </section>
       <div class="lcd-message" id="lcd-message" role="status">通常状態 <span>—</span> サンプル表示</div>
       <div class="lcd-bottomline">
-        <div class="lcd-hold-meter">
-          <span class="lcd-hold-label" id="lcd-hold-label">保留</span>
-          <div class="lcd-holds" id="lcd-holds" data-hold-count="<%= @hold_count %>" aria-label="保留<%= @hold_count %>個"><% 4.times do |index| %><i class="<%= "hold-on" if index < @hold_count %>"></i><% end %></div>
-          <strong class="lcd-hold-count" id="lcd-hold-count"><%= @hold_count %> / 4</strong>
-        </div>
+        <div class="lcd-holds" id="lcd-holds" data-hold-count="<%= @hold_count %>" aria-label="保留<%= @hold_count %>個" hidden><% 4.times do |index| %><i class="<%= "hold-on" if index < @hold_count %>"></i><% end %></div>
         <span class="lcd-hint">静止画面</span>
       </div>
     </section>
