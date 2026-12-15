@@ -20,6 +20,8 @@ export interface JackpotRecord {
   readonly rushEntered: boolean | null;
   readonly stSpinsRemaining: number | null;
   readonly currentStreak: number;
+  /** Spins since the previous jackpot, for the data-lamp history chart. */
+  readonly spinsToJackpot?: number;
   /** Core jackpot sequence, used to make recording idempotent. */
   readonly sequence: number;
 }
@@ -108,6 +110,7 @@ export interface SessionJackpotInput {
   readonly phase?: GamePhase;
   readonly rushEntered?: boolean | null;
   readonly stSpinsRemaining?: number | null;
+  readonly spinsToJackpot?: number;
   readonly at?: number;
 }
 
@@ -359,6 +362,9 @@ export class SessionStats {
           ? null
           : nonNegativeInteger(input.stSpinsRemaining, "stSpinsRemaining"),
       currentStreak: this.currentStreak,
+      ...(input.spinsToJackpot === undefined
+        ? {}
+        : { spinsToJackpot: nonNegativeInteger(input.spinsToJackpot, "spinsToJackpot") }),
       sequence,
     };
     this.jackpots = [record, ...this.jackpots].slice(0, this.historyLimit);
@@ -577,6 +583,9 @@ export class SessionStats {
           ? null
           : nonNegativeInteger(record.stSpinsRemaining, "jackpot stSpinsRemaining"),
       currentStreak: nonNegativeInteger(record.currentStreak, "jackpot currentStreak"),
+      ...(record.spinsToJackpot === undefined
+        ? {}
+        : { spinsToJackpot: nonNegativeInteger(record.spinsToJackpot, "jackpot spinsToJackpot") }),
       sequence: nonNegativeInteger(record.sequence, "jackpot sequence"),
     };
   }
