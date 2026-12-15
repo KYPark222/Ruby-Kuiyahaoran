@@ -1,9 +1,6 @@
 document.addEventListener("DOMContentLoaded", () => {
   const board = document.querySelector("[data-board-scene]");
   const simulation = board ? window.PachinkoPhysics?.get(board) : null;
-  const targetInput = document.querySelector("#target-hit-rate");
-  const applyTarget = document.querySelector("#apply-target-rate");
-  const targetStatus = document.querySelector("#target-rate-status");
   const lcdInterface = document.querySelector("#lcd-interface");
   const firstHitJudgmentVideo = document.querySelector("#first-hit-judgment-video");
   const reachDevelopmentScreen = document.querySelector("#reach-development-screen");
@@ -37,16 +34,38 @@ document.addEventListener("DOMContentLoaded", () => {
   const RUSH_REEL_STOP_DELAYS_MS = [700, 1400, 1050];
   const REACH_CENTER_ROLL_MS = 3000;
   const FIRST_HIT_SUCCESS_BONUS = 10500;
+  const CURRENT_SPIN_STORAGE_KEY = "pachinko-data-lamp-current-spins";
+  const SPINS_TO_JACKPOT_STORAGE_KEY = "pachinko-data-lamp-spins-to-jackpot";
   const CHART_WIDTH = 220;
   const CHART_HEIGHT = 92;
   const integerFormatter = new Intl.NumberFormat("ja-JP");
-  const historyKindLabels = { normal: "初当たり", rush: "RUSH", lush: "LUSH" };
   let holdCount = 0;
   let pendingSpins = 0;
   let spinInProgress = false;
   let rushSpinInProgress = false;
   let jackpotRoundSession = null;
+  let gameplayGeneration = 0;
+  let debugRunActive = false;
+  let debugSimulationWasRunning = null;
+  let cancelActiveSpin = null;
   let resultScreenTimer = null;
+  let currentSpinCount = Math.max(0, Number(window.sessionStorage.getItem(CURRENT_SPIN_STORAGE_KEY)) || 0);
+  let spinsToJackpot = Math.max(0, Number(window.sessionStorage.getItem(SPINS_TO_JACKPOT_STORAGE_KEY)) || 0);
+
+  function setCurrentSpinCount(value) {
+    currentSpinCount = Math.max(0, Math.floor(Number(value) || 0));
+    window.sessionStorage.setItem(CURRENT_SPIN_STORAGE_KEY, String(currentSpinCount));
+    setText("#current-spin-count", formatLampCount(currentSpinCount, 4));
+  }
+
+  function setSpinsToJackpot(value) {
+    spinsToJackpot = Math.max(0, Math.floor(Number(value) || 0));
+    window.sessionStorage.setItem(SPINS_TO_JACKPOT_STORAGE_KEY, String(spinsToJackpot));
+  }
+
+  function recordSpinForJackpotHistory() {
+    setSpinsToJackpot(spinsToJackpot + 1);
+  }
 
   function renderLcdHoldQueue(entries, count) {
     if (!lcdHoldQueueVisual) return;
@@ -157,6 +176,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function playFirstHitJudgment(rushEntered) {
     if (!firstHitJudgmentVideo) return Promise.resolve();
+    const generation = gameplayGeneration;
     firstHitJudgmentVideo.src = rushEntered
       ? "/videos/first-hit-success.mp4"
       : "/videos/first-hit-failure.mp4";
@@ -168,6 +188,14 @@ document.addEventListener("DOMContentLoaded", () => {
       let timeoutId;
       const finish = () => {
         window.clearTimeout(timeoutId);
+        if (generation !== gameplayGeneration) {
+          firstHitJudgmentVideo.pause();
+          firstHitJudgmentVideo.hidden = true;
+          firstHitJudgmentVideo.removeAttribute("src");
+          firstHitJudgmentVideo.load();
+          resolve();
+          return;
+        }
         firstHitJudgmentVideo.pause();
         firstHitJudgmentVideo.hidden = true;
         firstHitJudgmentVideo.removeAttribute("src");
@@ -201,6 +229,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function playReachDevelopment(result) {
     if (!reachDevelopmentScreen || !reachDevelopmentVideo) return Promise.resolve();
+    const generation = gameplayGeneration;
     reachDevelopmentScreen.hidden = false;
     reachDevelopmentScreen.classList.remove("is-victory");
     reachDevelopmentPrompt.hidden = false;
@@ -220,13 +249,28 @@ document.addEventListener("DOMContentLoaded", () => {
       window.clearTimeout(promptTimeout);
       reachDevelopmentPrompt.hidden = true;
       reachDevelopmentVideo.pause();
+      if (generation !== gameplayGeneration) {
+        reachDevelopmentScreen.hidden = true;
+        resolvePresentation();
+        return;
+      }
       setGameMessage(result === "jackpot" ? "変身成功…！" : "変身するか…！？");
       window.setTimeout(() => {
+        if (generation !== gameplayGeneration) {
+          reachDevelopmentScreen.hidden = true;
+          resolvePresentation();
+          return;
+        }
         reachDevelopmentScreen.classList.toggle("is-victory", result === "jackpot");
         reachDevelopmentResult.textContent = result === "jackpot" ? "変身成功！大当り！！" : "変身失敗…";
         reachDevelopmentResult.hidden = false;
         setGameMessage(result === "jackpot" ? "大当たり！おめでとう！" : "変身失敗… 抽選：はずれ");
         window.setTimeout(() => {
+          if (generation !== gameplayGeneration) {
+            reachDevelopmentScreen.hidden = true;
+            resolvePresentation();
+            return;
+          }
           reachDevelopmentScreen.hidden = true;
           reachDevelopmentScreen.classList.remove("is-victory");
           resolvePresentation();
@@ -243,6 +287,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function playRushBonusDevelopment(result, payoutBalls = 0) {
     if (!reachDevelopmentScreen || !reachDevelopmentVideo || !rushBonusCelebration) return Promise.resolve();
+    const generation = gameplayGeneration;
     const isWin = result === "jackpot";
     const isMaximumBonus = isWin && payoutBalls >= 10500;
     reachDevelopmentScreen.hidden = false;
@@ -266,6 +311,11 @@ document.addEventListener("DOMContentLoaded", () => {
       window.clearTimeout(promptTimeout);
       reachDevelopmentPrompt.hidden = true;
       reachDevelopmentVideo.pause();
+      if (generation !== gameplayGeneration) {
+        reachDevelopmentScreen.hidden = true;
+        resolvePresentation();
+        return;
+      }
       if (isWin) {
         if (isMaximumBonus) {
           reachDevelopmentScreen.classList.add("is-victory", "is-rush-bonus-celebration");
@@ -289,6 +339,11 @@ document.addEventListener("DOMContentLoaded", () => {
     const finishPresentation = () => {
       window.clearTimeout(videoTimeout);
       window.clearTimeout(promptTimeout);
+      if (generation !== gameplayGeneration) {
+        reachDevelopmentScreen.hidden = true;
+        resolvePresentation();
+        return;
+      }
       reachDevelopmentScreen.hidden = true;
       reachDevelopmentScreen.classList.remove("is-victory", "is-6000-bonus", "is-rush-bonus-celebration");
       reachDevelopmentPrompt.innerHTML = "変身チャレンジ成功で<br>大当り！？";
@@ -307,6 +362,12 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function formatInteger(value) {
     return integerFormatter.format(Math.abs(Number(value) || 0));
+  }
+
+  function formatLampCount(value, digitLimit) {
+    const count = Math.max(0, Math.floor(Number(value) || 0));
+    const max = (10 ** digitLimit) - 1;
+    return count > max ? `${max}+` : String(count);
   }
 
   function formatYen(value) {
@@ -334,42 +395,118 @@ document.addEventListener("DOMContentLoaded", () => {
     element.classList.toggle("negative", value < 0);
   }
 
-  function renderJackpotHistory(snapshot) {
-    const list = document.querySelector("#jackpot-history");
-    setText("#jackpot-count", String(snapshot.jackpotCount));
-    if (!list) return;
+  function jackpotTypeLabel(record) {
+    return Number(record?.payoutBalls) >= 6000 ? "BIG" : "REG";
+  }
 
-    list.replaceChildren();
-    if (snapshot.jackpots.length === 0) {
-      const empty = document.createElement("li");
-      empty.className = "history-empty";
-      empty.textContent = "まだ大当たりはありません";
-      list.append(empty);
+  function renderJackpotHistorySummary(snapshot) {
+    const summary = document.querySelector("#jackpot-history-summary");
+    if (!summary) return;
+
+    const latest = snapshot.jackpots[0];
+    if (!latest) {
+      summary.textContent = currentSpinCount > 0
+        ? `初当たりまで ${formatInteger(currentSpinCount)}回転`
+        : "まだ大当たりはありません";
       return;
     }
 
-    snapshot.jackpots.forEach((record) => {
+    const type = jackpotTypeLabel(latest);
+    const typeElement = document.createElement("strong");
+    typeElement.className = type === "BIG" ? "is-big" : "is-regular";
+    typeElement.textContent = type;
+
+    const details = [];
+    if (latest.spinsToJackpot !== undefined && latest.spinsToJackpot !== null) {
+      details.push(`${formatInteger(latest.spinsToJackpot)}回転`);
+    }
+    details.push(`${formatInteger(latest.payoutBalls)}玉`);
+    const parts = ["直近 ", typeElement, `（${details.join("・")}）`];
+
+    const spins = snapshot.jackpots
+      .map((record) => record.spinsToJackpot)
+      .filter((value) => value !== undefined && value !== null && Number.isFinite(Number(value)))
+      .map((value) => Number(value));
+    if (spins.length >= 2) {
+      const average = Math.round(spins.reduce((total, value) => total + value, 0) / spins.length);
+      parts.push(` ／ 平均 ${formatInteger(average)}回転`);
+    }
+
+    summary.replaceChildren(...parts);
+  }
+
+  function renderJackpotHistory(snapshot) {
+    const list = document.querySelector("#jackpot-history");
+    if (!list) return;
+
+    renderJackpotHistorySummary(snapshot);
+    list.classList.remove("is-empty");
+    list.replaceChildren();
+    const records = snapshot.jackpots.slice(0, 9);
+    const columns = Array.from({ length: 10 }, (_, index) => {
+      if (index === 0) return { record: null, spins: currentSpinCount };
+      const record = records[index - 1] || null;
+      return { record, spins: record?.spinsToJackpot };
+    });
+    columns.forEach(({ record, spins }, index) => {
+      const isCurrent = index === 0;
       const item = document.createElement("li");
-      const time = document.createElement("time");
-      const date = new Date(record.at);
-      time.dateTime = date.toISOString();
-      time.textContent = date.toLocaleTimeString("ja-JP", {
-        hour: "2-digit",
-        minute: "2-digit",
-        hour12: false
-      });
-      const type = document.createElement("span");
-      type.className = "history-type";
-      type.textContent = `${record.roundCount}R`;
-      const mode = document.createElement("span");
-      mode.className = "history-mode";
-      if (record.kind === "normal" && record.rushEntered !== null) {
-        mode.textContent = record.rushEntered ? "RUSH CHANCE 成功" : "RUSH CHANCE 失敗";
-      } else {
-        mode.textContent = historyKindLabels[record.kind] || "通常";
+      const historyIndex = index - 1;
+      const newerRecord = historyIndex > 0 ? records[historyIndex - 1] : null;
+      const type = record ? jackpotTypeLabel(record) : null;
+      const typeClass = type ? type.toLowerCase() : isCurrent ? "current" : "empty";
+
+      const streak = document.createElement("span");
+      streak.className = "history-streak";
+      const isStreakLead = record && record.kind !== "normal" && (historyIndex === 0 || newerRecord?.kind === "normal");
+      if (record?.kind === "normal") {
+        streak.classList.add("is-first");
+        streak.textContent = "初当り";
+      } else if (isStreakLead && record.currentStreak > 1) {
+        streak.textContent = `${formatInteger(record.currentStreak)}連`;
       }
-      item.title = `払出 ${formatInteger(record.payoutBalls)}玉`;
-      item.append(time, type, mode);
+
+      const track = document.createElement("span");
+      track.className = "history-bar-track";
+      const bar = document.createElement("span");
+      bar.className = "history-bar";
+      const hasSpinCount = spins !== undefined && spins !== null && Number.isFinite(Number(spins));
+      const spinCount = hasSpinCount ? Math.max(0, Number(spins)) : null;
+      const barSegments = spinCount === null ? 1 : Math.min(10, Math.max(1, Math.ceil(spinCount / 100)));
+      bar.style.height = `${barSegments * 8}px`;
+      if (!record && !isCurrent) bar.hidden = true;
+      else if (spinCount === null) bar.classList.add("is-unknown");
+      track.append(bar);
+
+      const position = document.createElement("span");
+      position.className = "history-position";
+      position.textContent = isCurrent ? "今回" : index === 1 ? "前回" : `${index}回前`;
+
+      const kind = document.createElement("span");
+      kind.className = `history-type-tag is-${typeClass}`;
+      kind.textContent = type || (isCurrent ? "現在" : "");
+
+      const spinLabel = document.createElement("span");
+      spinLabel.className = "history-spins";
+      spinLabel.textContent = spinCount === null ? "—" : formatLampCount(spinCount, 4);
+
+      const positionLabel = isCurrent ? "今回" : index === 1 ? "前回" : `${index}回前`;
+      const typeName = type ? (type === "BIG" ? "BIG BONUS" : "REGULAR BONUS") : isCurrent ? "現在の回転数" : "履歴なし";
+      const streakLabel = record
+        ? record.currentStreak > 1 ? `${formatInteger(record.currentStreak)}連` : "初当り"
+        : "";
+      item.className = `jackpot-history-item is-${typeClass}`;
+      item.setAttribute("aria-label", record
+        ? `${positionLabel}、${typeName}、${formatInteger(record.payoutBalls)}玉、${record.roundCount}R、大当たりまで${spinCount === null ? "不明" : `${formatInteger(spinCount)}回転`}、${streakLabel}`
+        : isCurrent
+          ? `今回、現在の回転数 ${spinCount === null ? "不明" : `${formatInteger(spinCount)}回転`}`
+          : `${positionLabel}、履歴なし`);
+      item.title = record
+        ? `${positionLabel}・${typeName}・${formatInteger(record.payoutBalls)}玉（${record.roundCount}R）・大当たりまで${spinCount === null ? "—" : `${formatInteger(spinCount)}回転`}・${streakLabel}`
+        : isCurrent
+          ? `${positionLabel}の回転数 ${spinCount === null ? "—" : `${formatInteger(spinCount)}回転`}`
+          : `${positionLabel}の履歴なし`;
+      item.append(streak, track, position, kind, spinLabel);
       list.append(item);
     });
   }
@@ -454,6 +591,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const metrics = statsStore.metrics();
 
     setText("#current-balls", formatInteger(metrics.currentBalls));
+    setText("#lamp-first-hit-count", formatLampCount(metrics.firstHits, 3));
+    setText("#lamp-rush-jackpot-count", formatLampCount(metrics.rushJackpots, 3));
     setText("#invested-yen", formatYen(metrics.investedYen));
     setText("#payout-balls", formatInteger(metrics.payoutBalls));
     setText("#difference-balls", formatSignedInteger(metrics.differenceBalls));
@@ -462,6 +601,8 @@ document.addEventListener("DOMContentLoaded", () => {
     toggleAmountClass(document.querySelector("#balance-yen-cell"), metrics.balanceYen);
 
     setText("#normal-spins", formatInteger(metrics.normalSpins));
+    setText("#total-spin-count", formatLampCount(metrics.normalSpins, 4));
+    setText("#current-spin-count", formatLampCount(currentSpinCount, 4));
     setText("#rush-spins", formatInteger(metrics.rushSpins));
     setText("#first-hits", formatInteger(metrics.firstHits));
     setText("#chance-wins", formatInteger(metrics.rushEntries));
@@ -485,7 +626,7 @@ document.addEventListener("DOMContentLoaded", () => {
       .querySelector("[data-simulation-action='invest']")
       ?.classList.toggle("is-needed", metrics.currentBalls <= 0);
 
-    const historySignature = `${snapshot.jackpotCount}:${snapshot.jackpots[0]?.id || ""}`;
+    const historySignature = `${snapshot.jackpotCount}:${snapshot.jackpots[0]?.id || ""}:${currentSpinCount}`;
     if (historySignature !== lastHistorySignature) {
       renderJackpotHistory(snapshot);
       lastHistorySignature = historySignature;
@@ -511,6 +652,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function recordConsumedSpin(phase, outcome) {
     if (!statsStore) return;
+    recordSpinForJackpotHistory();
+    if (phase !== "rush" && phase !== "lush") {
+      setCurrentSpinCount(outcome === "jackpot" ? 0 : currentSpinCount + 1);
+    }
     statsStore.recordSpin(phase === "rush" ? "rush" : phase === "lush" ? "lush" : "normal");
     if (!useGameCore && outcome === "jackpot") {
       const info = gameCore?.jackpotInfo?.();
@@ -560,7 +705,7 @@ document.addEventListener("DOMContentLoaded", () => {
     document.querySelector("#round-award-dots")?.setAttribute("aria-label", `アタッカー入賞残り${remaining}個`);
   }
 
-  function playJackpotRounds(pendingJackpot, displayLabel = null) {
+  function playJackpotRounds(pendingJackpot, displayLabel = null, autoAdvanceForTest = false) {
     const payoutBalls = Number(pendingJackpot?.payoutBalls) || 0;
     const roundCount = roundsForPayout(payoutBalls);
     if (!roundDisplay || roundCount === 0) return Promise.resolve();
@@ -590,12 +735,27 @@ document.addEventListener("DOMContentLoaded", () => {
 
     return new Promise((resolve) => {
       session.resolve = resolve;
+      if (autoAdvanceForTest) autoAdvanceTestRounds(session);
     });
   }
 
-  async function playFirstHitSequence(pendingJackpot) {
+  async function autoAdvanceTestRounds(session) {
+    for (let round = 0; round < session.roundCount; round += 1) {
+      for (let ball = 0; ball < session.ballsPerRound; ball += 1) {
+        if (jackpotRoundSession !== session) return;
+        handleJackpotRoundEntry({ ballId: `debug-round-${Date.now()}-${round}-${ball}` });
+        await new Promise((resolve) => window.setTimeout(resolve, 20));
+      }
+      await new Promise((resolve) => window.setTimeout(resolve, 360));
+      if (jackpotRoundSession !== session) return;
+    }
+  }
+
+  async function playFirstHitSequence(pendingJackpot, generation = gameplayGeneration) {
     await playJackpotRounds(pendingJackpot, "FIRST HIT 1R");
+    if (generation !== gameplayGeneration) return;
     await playFirstHitJudgment(pendingJackpot.rushEntered === true);
+    if (generation !== gameplayGeneration) return;
     if (pendingJackpot.rushEntered === true) {
       await playJackpotRounds({ ...pendingJackpot, payoutBalls: FIRST_HIT_SUCCESS_BONUS }, "RUSH CHALLENGE BONUS 10R");
     }
@@ -646,8 +806,11 @@ document.addEventListener("DOMContentLoaded", () => {
       origin: resolution.origin,
       rushEntered: resolution.rushEntered,
       stSpinsRemaining: resolution.stSpinsRemaining,
+      spinsToJackpot,
       at: resolution.at
     });
+    setSpinsToJackpot(0);
+    setCurrentSpinCount(0);
     renderSessionStats();
   }
 
@@ -679,13 +842,14 @@ document.addEventListener("DOMContentLoaded", () => {
     const lcdMode = document.querySelector(".lcd-mode");
     if (lcdMode) {
       const label = phase === "rush"
-        ? " RUSH"
+        ? "RUSH中"
         : chancePending
-          ? " CHANCE"
+          ? "ジャッジ中"
           : phase === "jackpot"
-            ? " BONUS"
-            : " NORMAL";
-      lcdMode.replaceChildren(document.createElement("i"), document.createTextNode(label));
+            ? "大当たり"
+            : "通常時";
+      lcdMode.setAttribute("aria-label", label);
+      lcdMode.replaceChildren(document.createElement("i"));
     }
 
     if (phase === "rush") {
@@ -808,19 +972,23 @@ document.addEventListener("DOMContentLoaded", () => {
    */
   async function processPendingRushSpins() {
     if (rushSpinInProgress || !useGameCore || !gameCore) return;
+    const generation = gameplayGeneration;
     rushSpinInProgress = true;
     try {
-      while (gameCore.phase() === "rush" && gameCore.activeHoldCount() > 0) {
+      while (generation === gameplayGeneration && !debugRunActive && gameCore.phase() === "rush" && gameCore.activeHoldCount() > 0) {
         const result = gameCore.consumeRushHold();
         if (!result) break;
         refreshActiveHolds();
+        recordSpinForJackpotHistory();
         statsStore?.recordSpin("rush");
         renderSessionStats();
         showActiveHoldAtCenter(result.holdColor);
         await spinReels(result.outcome, 1.5, result.holdColor, true, result.payoutBalls);
         hideActiveHoldAtCenter();
+        if (generation !== gameplayGeneration) return;
         if (result.outcome === "jackpot") {
           await playJackpotRounds(gameCore.pendingJackpot());
+          if (generation !== gameplayGeneration) return;
           const resolution = gameCore.finishJackpot();
           if (resolution) recordResolution(resolution);
           updatePhaseUi();
@@ -840,7 +1008,7 @@ document.addEventListener("DOMContentLoaded", () => {
     } finally {
       // The running loop re-checks activeHoldCount after every animation, so
       // entries that arrive during a spin are picked up without re-entering.
-      rushSpinInProgress = false;
+      if (generation === gameplayGeneration) rushSpinInProgress = false;
     }
   }
 
@@ -886,6 +1054,7 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function spinReels(result, speedMultiplier = 1, holdColor = "normal", isRushSpin = false, payoutBalls = 0) {
+    const runGeneration = gameplayGeneration;
     return new Promise((resolve) => {
       if (!reels || reelColumns.length !== 3) {
         resolve();
@@ -919,7 +1088,9 @@ document.addEventListener("DOMContentLoaded", () => {
       let elapsed = 0;
       let reachPresented = false;
       let finishStarted = false;
+      let settled = false;
       let timer;
+      let finishTimer = null;
 
       reels.classList.remove("is-jackpot", "is-miss");
       reels.classList.add("is-spinning");
@@ -930,8 +1101,33 @@ document.addEventListener("DOMContentLoaded", () => {
       setLcdState("spinning");
       setGameMessage("抽選中…");
 
+      const cleanReelVisuals = () => {
+        reels.classList.remove("is-spinning", "is-jackpot", "is-miss");
+        reelColumns.forEach((column) => {
+          column.classList.remove("is-spinning", "is-stopped", "is-reach-slow");
+          column.querySelectorAll(".is-winning-symbol, .is-reach-symbol").forEach((symbol) => {
+            symbol.classList.remove("is-winning-symbol", "is-reach-symbol");
+          });
+        });
+        reels.style.removeProperty("--reel-spin-duration");
+      };
+      const cancelSpin = () => {
+        if (settled) return;
+        settled = true;
+        window.clearInterval(timer);
+        window.clearTimeout(finishTimer);
+        cleanReelVisuals();
+        if (cancelActiveSpin === cancelSpin) cancelActiveSpin = null;
+        resolve();
+      };
+      cancelActiveSpin = cancelSpin;
+
       const finishSpin = () => {
-        if (finishStarted) return;
+        if (settled || finishStarted) return;
+        if (runGeneration !== gameplayGeneration) {
+          cancelSpin();
+          return;
+        }
         finishStarted = true;
         if (result === "jackpot" && finalPattern.cells) {
           finalPattern.cells.forEach((cellIndex, columnIndex) => {
@@ -946,14 +1142,10 @@ document.addEventListener("DOMContentLoaded", () => {
         setLcdState(result === "jackpot" ? "jackpot" : "miss");
         setGameMessage(result === "jackpot" ? "大当たり" : "抽選：はずれ");
 
-        window.setTimeout(() => {
-          reelColumns.forEach((column) => {
-            column.classList.remove("is-spinning", "is-stopped", "is-reach-slow");
-            column.querySelectorAll(".is-winning-symbol, .is-reach-symbol").forEach((symbol) => {
-              symbol.classList.remove("is-winning-symbol", "is-reach-symbol");
-            });
-          });
-          reels.style.removeProperty("--reel-spin-duration");
+        finishTimer = window.setTimeout(() => {
+          cleanReelVisuals();
+          settled = true;
+          if (cancelActiveSpin === cancelSpin) cancelActiveSpin = null;
           resolve();
         }, (result === "jackpot" ? 1200 : 600) / speedMultiplier);
       };
@@ -1029,6 +1221,7 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   async function consumeCoreHoldAndSpin() {
+    const generation = gameplayGeneration;
     const phaseBefore = gameCore.phase();
     const result = gameCore.consumeHold();
     refreshActiveHolds();
@@ -1040,13 +1233,16 @@ document.addEventListener("DOMContentLoaded", () => {
     recordConsumedSpin(phaseBefore, result.hold.draw.outcome);
     updatePhaseUi();
     await consumeRailsHoldWithoutDraw();
+    if (generation !== gameplayGeneration) return null;
     showActiveHoldAtCenter(result.hold.color);
     await spinReels(result.hold.draw.outcome, 1.3, result.hold.color);
     hideActiveHoldAtCenter();
+    if (generation !== gameplayGeneration) return result;
     if (result.hold.draw.outcome === "jackpot") {
       const pendingJackpot = gameCore.pendingJackpot();
-      if (pendingJackpot?.origin === "normal") await playFirstHitSequence(pendingJackpot);
+      if (pendingJackpot?.origin === "normal") await playFirstHitSequence(pendingJackpot, generation);
       else await playJackpotRounds(pendingJackpot);
+      if (generation !== gameplayGeneration) return result;
       // The payout and RUSH entry decision were drawn at jackpot establishment.
       // Presentation completion only commits the stored result.
       const resolution = gameCore.finishJackpot();
@@ -1083,9 +1279,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
   async function processPendingSpins() {
     if (spinInProgress) return;
+    const generation = gameplayGeneration;
     spinInProgress = true;
     try {
-      while (pendingSpins > 0) {
+      while (pendingSpins > 0 && generation === gameplayGeneration && !debugRunActive) {
         await consumeHoldAndSpin();
       }
     } catch (error) {
@@ -1093,8 +1290,10 @@ document.addEventListener("DOMContentLoaded", () => {
       setGameMessage("抽選処理に失敗しました");
       console.error(error);
     } finally {
-      spinInProgress = false;
-      if (pendingSpins > 0) processPendingSpins();
+      if (generation === gameplayGeneration) {
+        spinInProgress = false;
+        if (pendingSpins > 0 && !debugRunActive) processPendingSpins();
+      }
     }
   }
 
@@ -1102,27 +1301,6 @@ document.addEventListener("DOMContentLoaded", () => {
     pendingSpins += 1;
     processPendingSpins();
   }
-
-  function renderPhysicsStats(stats) {
-    const overall = stats.overall;
-    document.querySelector("#physics-completed").textContent = overall.completed.toLocaleString("ja-JP");
-    document.querySelector("#physics-pending").textContent = overall.pending.toLocaleString("ja-JP");
-    document.querySelector("#physics-hits").textContent = overall.hits.toLocaleString("ja-JP");
-    document.querySelector("#physics-rate").textContent = overall.measuredRatePercent === null
-      ? "—"
-      : `${overall.measuredRatePercent.toFixed(2)}%`;
-    document.querySelector("#physics-rate-difference").textContent = overall.differencePercentagePoints === null
-      ? "—"
-      : `${overall.differencePercentagePoints > 0 ? "+" : ""}${overall.differencePercentagePoints.toFixed(2)}pt`;
-    ["left", "right"].forEach((mode) => {
-      const result = stats.byMode[mode] || { completed: 0, hits: 0, measuredRatePercent: null };
-      document.querySelector(`#physics-${mode}-stats`).textContent = result.measuredRatePercent === null
-        ? `${result.completed}件 / —`
-        : `${result.hits}/${result.completed}件・${result.measuredRatePercent.toFixed(1)}%`;
-    });
-  }
-
-  if (simulation) simulation.setStatsListener(renderPhysicsStats);
 
   if (simulation) {
     const autoConfig = window.PachinkoPhysicsConfig?.values?.autoLaunch || {
@@ -1223,6 +1401,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     function launchAutomatically() {
+      if (debugRunActive) return;
       if (!simulation.isRunning || simulation.isDestroyed) return;
       if (!launchControl.canLaunch()) return;
       if (simulation.ballCount >= autoConfig.maxConcurrent) return;
@@ -1252,6 +1431,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
     document.querySelectorAll("[data-launch-mode]").forEach((button) => {
       button.addEventListener("click", () => {
+        if (debugRunActive) {
+          setGameMessage("テスト演出中です");
+          return;
+        }
         if (useGameCore && (gameCore.phase() === "rush" || jackpotRoundSession) && button.dataset.launchMode !== "right") {
           setGameMessage("大当たり中は右打ちでアタッカーへ入賞させてください");
           return;
@@ -1279,11 +1462,13 @@ document.addEventListener("DOMContentLoaded", () => {
     });
 
     stopButton?.addEventListener("click", () => {
+      if (debugRunActive) return;
       const state = launchControl.snapshot();
       if (state.manualStopped || state.pending) launchControl.resume();
       else launchControl.requestStop();
     });
     document.querySelector("[data-simulation-action='pause']")?.addEventListener("click", () => {
+      if (debugRunActive) return;
       if (simulation.isRunning) {
         simulation.stop();
         setGameMessage("一時停止中");
@@ -1304,6 +1489,8 @@ document.addEventListener("DOMContentLoaded", () => {
       const response = await fetch("/pachinko/reset", { method: "POST", headers: { "X-CSRF-Token": csrfToken || "" } });
       gameCore?.clear();
       statsStore?.clear();
+      setCurrentSpinCount(0);
+      setSpinsToJackpot(0);
       if (response.ok) window.location.reload();
     });
   }
@@ -1312,11 +1499,74 @@ document.addEventListener("DOMContentLoaded", () => {
   installCoreSubscriptions();
   syncCoreState();
 
+  function cancelRoundPresentation() {
+    if (!jackpotRoundSession) return;
+    const session = jackpotRoundSession;
+    jackpotRoundSession = null;
+    window.clearTimeout(session.transitionTimer);
+    roundDisplay.hidden = true;
+    roundDanceVideo?.pause();
+    if (roundDanceVideo) roundDanceVideo.currentTime = 0;
+    session.resolve?.();
+  }
+
+  function clearPhysicsGameBalls() {
+    const bodies = [...(simulation?.engine?.world?.bodies || [])];
+    bodies
+      .filter((body) => String(body.label || "").startsWith("ball:"))
+      .forEach((body) => simulation.removeBall(body, "cancelled"));
+  }
+
+  function prepareDebugRun() {
+    if (!useGameCore || !gameCore) return false;
+    if (debugRunActive) {
+      setGameMessage("テスト演出を再生中です");
+      return false;
+    }
+    debugRunActive = true;
+    debugSimulationWasRunning = Boolean(simulation?.isRunning);
+    gameplayGeneration += 1;
+    simulation?.stop();
+    cancelActiveSpin?.();
+    cancelRoundPresentation();
+    firstHitJudgmentVideo?.pause();
+    if (firstHitJudgmentVideo && !firstHitJudgmentVideo.hidden) {
+      firstHitJudgmentVideo.dispatchEvent(new Event("error"));
+    }
+    reachDevelopmentVideo?.pause();
+    if (reachDevelopmentVideo && reachDevelopmentScreen && !reachDevelopmentScreen.hidden) {
+      reachDevelopmentVideo.dispatchEvent(new Event("error"));
+      reachDevelopmentScreen.hidden = true;
+      reachDevelopmentScreen.classList.remove("is-victory", "is-6000-bonus", "is-rush-bonus-celebration");
+      rushBonusCelebration && (rushBonusCelebration.hidden = true);
+    }
+    clearPhysicsGameBalls();
+    pendingSpins = 0;
+    spinInProgress = false;
+    rushSpinInProgress = false;
+    setSpinsToJackpot(0);
+    gameCore.reset(gameCore.seed());
+    switchLaunchMode("left");
+    simulation?.setRushMode(false);
+    renderHoldCount(0, 0);
+    updatePhaseUi();
+    return true;
+  }
+
+  function finishDebugRun() {
+    if (!debugRunActive) return;
+    debugRunActive = false;
+    simulation?.setRushMode(isRushRound());
+    if (debugSimulationWasRunning) simulation?.start();
+    debugSimulationWasRunning = null;
+  }
+
   document.querySelector("[data-debug-action='start-rush']")?.addEventListener("click", async () => {
     if (!useGameCore || !gameCore) {
       setGameMessage("ゲームコア有効時のみデバッグ開始できます");
       return;
     }
+    if (!prepareDebugRun()) return;
     try {
       const pending = gameCore.debugStartRushPending();
       if (!pending) {
@@ -1325,8 +1575,8 @@ document.addEventListener("DOMContentLoaded", () => {
       }
       updatePhaseUi();
       setGameMessage("デバッグ: 10R消化中");
-      await playJackpotRounds(pending, "FIRST HIT 1R");
-      await playJackpotRounds({ ...pending, payoutBalls: FIRST_HIT_SUCCESS_BONUS }, "RUSH CHALLENGE BONUS 10R");
+      await playJackpotRounds(pending, "FIRST HIT 1R", true);
+      await playJackpotRounds({ ...pending, payoutBalls: FIRST_HIT_SUCCESS_BONUS }, "RUSH CHALLENGE BONUS 10R", true);
       const resolution = gameCore.finishJackpot();
       if (resolution) recordResolution(resolution);
       updatePhaseUi();
@@ -1334,6 +1584,8 @@ document.addEventListener("DOMContentLoaded", () => {
     } catch (error) {
       setGameMessage("デバッグ開始に失敗しました");
       console.error(error);
+    } finally {
+      finishDebugRun();
     }
   });
 
@@ -1342,6 +1594,7 @@ document.addEventListener("DOMContentLoaded", () => {
       setGameMessage("ゲームコア有効時のみデバッグ開始できます");
       return;
     }
+    if (!prepareDebugRun()) return;
     try {
       const pending = gameCore.debugStartFirstHit();
       if (!pending) {
@@ -1350,7 +1603,11 @@ document.addEventListener("DOMContentLoaded", () => {
       }
       updatePhaseUi();
       setGameMessage("初当たり RUSH CHANCE判定中…");
-      await playFirstHitSequence(pending);
+      await playJackpotRounds(pending, "FIRST HIT 1R", true);
+      await playFirstHitJudgment(pending.rushEntered === true);
+      if (pending.rushEntered === true) {
+        await playJackpotRounds({ ...pending, payoutBalls: FIRST_HIT_SUCCESS_BONUS }, "RUSH CHALLENGE BONUS 10R", true);
+      }
       const resolution = gameCore.finishJackpot();
       if (resolution) recordResolution(resolution);
       updatePhaseUi();
@@ -1363,10 +1620,13 @@ document.addEventListener("DOMContentLoaded", () => {
     } catch (error) {
       setGameMessage("初当たりジャッジの再生に失敗しました");
       console.error(error);
+    } finally {
+      finishDebugRun();
     }
   });
 
   document.addEventListener("pachinko:entry", async ({ detail }) => {
+    if (debugRunActive) return;
     if (useGameCore) {
       if (detail?.source === "right") {
         await handleRightEntry(detail);
@@ -1408,21 +1668,4 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
-  if (simulation && targetInput && applyTarget && targetStatus) {
-    applyTarget.addEventListener("click", () => {
-      if (targetInput.value.trim() === "") {
-        simulation.stats.setTargetRate(null);
-        targetStatus.textContent = "目標値は未設定";
-      } else {
-        const target = Number(targetInput.value);
-        if (!Number.isFinite(target) || target < 0 || target > 100) {
-          targetStatus.textContent = "0〜100の数値を入力してください";
-          return;
-        }
-        simulation.stats.setTargetRate(target);
-        targetStatus.textContent = `目標 ${target.toFixed(1)}% を設定しました`;
-      }
-      renderPhysicsStats(simulation.stats.snapshot());
-    });
-  }
 });

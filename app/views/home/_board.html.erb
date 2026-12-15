@@ -1,10 +1,5 @@
 <% board_layout = JSON.parse(File.read(Rails.root.join("app/assets/data/pachinko-board-layout.json"))) %>
 <section class="board-console" aria-label="パチンコ盤面">
-  <div class="board-status-strip">
-    <span><i class="live-indicator"></i> BOARD / ORBIT-01</span>
-    <span>DISPLAY SAMPLE</span>
-  </div>
-
   <div class="board-viewport" data-board-scene="orbit-01">
     <%= image_tag "pachinko-board-kuya.png", class: "board-art", alt: "KUYA店舗の写真を液晶に表示したパチンコ盤面" %>
 
@@ -90,9 +85,8 @@
 
     <section class="lcd-interface" id="lcd-interface" data-lcd-state="normal" aria-label="液晶サンプル表示">
       <div class="lcd-topline">
-        <span class="lcd-mode"><i></i> NORMAL</span>
+        <span class="lcd-mode" aria-label="遊技状態"><i></i></span>
         <div class="lcd-st-counter" id="lcd-st-counter" aria-label="ST残り回数" hidden><span>ST</span><strong id="lcd-st-remaining">—</strong><small>回</small></div>
-        <span class="lcd-round">演出表示 / SAMPLE</span>
       </div>
       <div class="symbol-reels" id="symbol-reels" aria-label="中央横一列に図柄を3つ表示">
         <div class="symbol-column" data-symbol-column="left" role="group" aria-label="左列 1から9の図柄">
@@ -152,9 +146,4 @@
 
   </div>
 
-  <div class="board-base-strip">
-    <span>ORBIT / CUSTOM BOARD</span>
-    <span class="base-leds"><i></i><i></i><i></i><i></i></span>
-    <span>BOARD VIEW / AUTO</span>
-  </div>
 </section>
